@@ -74,7 +74,7 @@ SHC_DIR ?= ../Compiler-Si
 # here, and nothing should be.
 VENDOR := Ast.cpp Ast.h Builtin.cpp Builtin.h Check.cpp Check.h \
           Diag.cpp Diag.h Lexer.cpp Parser.cpp Parser.h Token.h \
-          Type.cpp Type.h
+          Type.cpp Type.h Library.inc
 
 .PHONY: all clean test help rpkg vendor vendor-check
 

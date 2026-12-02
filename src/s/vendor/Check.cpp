@@ -32,7 +32,7 @@ public:
     void visit(Binary &n) override { walk(n.left()); walk(n.right()); }
 
     void visit(Call &n) override {
-        names.push_back(n.callee());
+        if (!n.qualified()) names.push_back(n.callee());
         for (ExprPtr &e : n.arguments()) walk(e);
     }
 
@@ -58,10 +58,23 @@ public:
 
 }
 
+int Checker::openScope() {
+    const int id = function_->openScope(currentScope());
+    scopes_.push_back(id);
+    scope_.push();
+    return id;
+}
+
+void Checker::closeScope() {
+    scope_.pop();
+    scopes_.pop_back();
+}
+
 Symbol *Checker::declareName(const std::string &name, const Type *type) {
-    if (!inGlobalScope_) return function_->declare(name, type);
+    if (!inGlobalScope_) return function_->declare(name, type, currentScope());
     Symbol *symbol = new Symbol(name, type, program_->addGlobalSlot(), Symbol::Storage::Global);
     globals_[name] = symbol;
+    program_->addGlobalSymbol(symbol);
     laterGlobals_.erase(name);
     return symbol;
 }
@@ -101,13 +114,7 @@ bool Checker::check(Program &program) {
     for (std::size_t i = 0; i < program.borrowed().size(); ++i) {
         const Program::Borrowed &b = program.borrowed()[i];
         if (findBuiltin(b.name) >= 0) continue;
-
-        if (const char *why = whyNotBorrowable(b.name)) {
-            diag_.error(unit_, b.line, "'" + b.name + "' " + why);
-        } else {
-            diag_.error(unit_, b.line,
-                        "'" + b.name + "' is not a library function this compiler knows");
-        }
+        diag_.error(unit_, b.line, notBorrowable(b.name));
     }
 
     for (StmtPtr &s : program.globals()) {
@@ -180,6 +187,7 @@ void Checker::check(Function &function) {
     unit_ = function.proto().unit;
     scope_.clear();
     scope_.push();
+    scopes_.clear();
     declaredLocals_.clear();
 
     for (const Param &parameter : function.proto().inputs) {
@@ -451,14 +459,27 @@ void Checker::visit(Binary &node) {
 
 void Checker::visit(Call &node) {
     // The program's own function wins: a builtin is what the name means when nothing in the file has claimed it, as sin is <math.h>'s until you declare your own.
-    Function *user = program_->find(node.callee());
+    Function *user = node.qualified() ? nullptr : program_->find(node.callee());
     // **And only if this file borrowed it.** A library function is not available by being known;
     // it is available by being asked for. Without the `uses` the name falls through to the
     // ordinary search for a function in the project's other files, and is reported missing like any other.
-    const int which = (user != nullptr || !program_->borrows(node.callee()))
+    // `c.name` asks for neither: it is the runtime's function, whatever this file has named or borrowed.
+    const int which = node.qualified() ? findLibrary(node.callee())
+                      : (user != nullptr || !program_->borrows(node.callee()))
                           ? -1
                           : findBuiltin(node.callee());
-    if (which >= 0) {
+    if (node.qualified() && which < 0) {
+        diag_.error(unit_, line_, notBorrowable(node.callee()));
+        for (ExprPtr &argument : node.arguments()) typeOf(argument);
+        return;
+    }
+    if (which >= 0 && c6747_ && findLibrary(node.callee()) >= 0 && !builtin(which).c6xSymbol) {
+        diag_.error(unit_, line_, "'" + node.callee() + "' is not in the C6747's runtime");
+        for (ExprPtr &argument : node.arguments()) typeOf(argument);
+        return;
+    }
+    const bool typed = which >= 0 && builtin(which).shape == Builtin::Shape::Typed;
+    if (which >= 0 && !typed) {
         const Builtin &fn = builtin(which);
         node.resolveBuiltin(which);
         if (static_cast<int>(node.arguments().size()) != fn.arity) {
@@ -489,8 +510,8 @@ void Checker::visit(Call &node) {
     }
 
     Function *callee = user;
-    const Prototype *declared = nullptr;
-    if (!callee) {
+    const Prototype *declared = typed ? &libraryPrototype(which) : nullptr;
+    if (!callee && !declared) {
         // A `uses` declaration, which carries its own prototype. It is checked exactly as a
         // written function's is - the declaration IS the contract, and it is the only thing this
         // compiler will ever know about the callee.
@@ -775,23 +796,26 @@ void Checker::checkCondition(ExprPtr &expr) {
     }
 }
 
-void Checker::checkBlock(Block &body) {
-    scope_.push();
+// A nested block: its own scope, numbered for the generator, which puts the labels round the same
+// statements so that a debugger reads a name made in it as the block's and not an outer one's.
+int Checker::checkBlock(Block &body) {
+    const int scope = openScope();
     for (StmtPtr &s : body) check(*s);
-    scope_.pop();
+    closeScope();
+    return scope;
 }
 
 void Checker::visit(If &node) {
     for (If::Branch &branch : node.branches()) {
         checkCondition(branch.condition);
-        checkBlock(branch.body);
+        branch.scope = checkBlock(branch.body);
     }
-    if (node.hasElse()) checkBlock(node.elseBody());
+    if (node.hasElse()) node.setElseScope(checkBlock(node.elseBody()));
 }
 
 void Checker::visit(While &node) {
     checkCondition(node.condition());
-    checkBlock(node.body());
+    node.setScope(checkBlock(node.body()));
 }
 
 void Checker::visit(For &node) {
@@ -814,12 +838,12 @@ void Checker::visit(For &node) {
     for (int i = 1; i < For::HiddenSlotCount; ++i) function_->addHiddenSlot();
     node.setHiddenBase(base);
 
-    scope_.push();
-    Symbol *counter = function_->declare(node.variable(), counterType);
+    const int outer = openScope();
+    Symbol *counter = function_->declare(node.variable(), counterType, outer);
     scope_.define(node.variable(), counter);
     node.resolve(counter);
-    checkBlock(node.body());
-    scope_.pop();
+    node.setScopes(outer, checkBlock(node.body()));
+    closeScope();
 }
 
 void Checker::visit(Break &) {}

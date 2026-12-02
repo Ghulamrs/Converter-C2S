@@ -1,7 +1,7 @@
-©2026 G. R. Akhtar - C and Shalimar, either way 1.2
-Release seal, version 1.2, sealed 13-10-2026
+©2026 G. R. Akhtar - C and Shalimar, either way 1.3
+Release seal, version 1.3, sealed 03-12-2026
 Written by tools/seal; check it with `tools/seal check`.
-CRC32  size  file - 46 files, seal 4BA1604B
+CRC32  size  file - 46 files, seal FEB5C883
 ------------------------------------------------------------------
 B1F098B6      9304  src/Converter.cpp
 AFDCD05E      1199  src/Converter.h
@@ -29,25 +29,25 @@ E28F811B       872  src/c/CToken.h
 9A5C2E5A      6360  src/convert/CToS.h
 B8E5B97B     52566  src/convert/SToC.cpp
 289DC7EC      3486  src/convert/SToC.h
-4BBB33EE      4891  src/main.cpp
+D8B7B7C7      5062  src/main.cpp
 5581075D       636  src/s/SBeyond.h
 A952168C      2466  src/s/SFrontEnd.cpp
 E4F3E0A1       656  src/s/SFrontEnd.h
 8BCB0FC6     15035  src/s/SPrinter.cpp
 257B7612      2652  src/s/SPrinter.h
 52181FC6      2539  src/s/vendor/Ast.cpp
-484ED9B6     19864  src/s/vendor/Ast.h
-DC0493C1      4870  src/s/vendor/Builtin.cpp
-CBF4BAFA       599  src/s/vendor/Builtin.h
-79F1607C     33018  src/s/vendor/Check.cpp
-97E06803      3448  src/s/vendor/Check.h
-A08423DE      1282  src/s/vendor/Diag.cpp
-8CA42429      1143  src/s/vendor/Diag.h
-2AD3C332     10400  src/s/vendor/Lexer.cpp
-1833C1E8     26619  src/s/vendor/Parser.cpp
-F07559E5      2406  src/s/vendor/Parser.h
-BB53E0D4       858  src/s/vendor/Token.h
+8C6FE244     22013  src/s/vendor/Ast.h
+D9676CD3      4705  src/s/vendor/Builtin.cpp
+6DEC3419      1456  src/s/vendor/Builtin.h
+E7EA3B28     34258  src/s/vendor/Check.cpp
+79267CDF      3881  src/s/vendor/Check.h
+165C455A      3776  src/s/vendor/Diag.cpp
+8AE84572      1908  src/s/vendor/Diag.h
+F9819C9C     10732  src/s/vendor/Lexer.cpp
+751D46B1     28926  src/s/vendor/Parser.cpp
+48DFE038      2550  src/s/vendor/Parser.h
+23897334       951  src/s/vendor/Token.h
 4B418463       938  src/s/vendor/Type.cpp
 656D33BD       922  src/s/vendor/Type.h
 ------------------------------------------------------------------
-Sealed on 13-10-2026
+Sealed on 03-12-2026

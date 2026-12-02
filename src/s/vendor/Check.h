@@ -42,6 +42,9 @@ class Checker : public NodeVisitor {
 public:
     explicit Checker(Diagnostics &diagnostics) : diag_(diagnostics) {}
 
+    // Which built-ins exist is the target runtime's: the C6747's has fewer than the hosts' (docs\Runtime_Design.md 14.5).
+    void forC6747() { c6747_ = true; }
+
     bool check(Program &program);
 
     void visit(IntLit &node) override;
@@ -71,6 +74,7 @@ public:
     void visit(Continue &node) override;
 
 private:
+    bool c6747_ = false;
     Diagnostics &diag_;
     Program *program_ = nullptr;
     int line_ = 0;
@@ -86,6 +90,12 @@ private:
     // Every name the function DECLARED, at any depth, kept for the whole function so two sibling blocks may not each declare 't'; first-assignment names are NOT in here.
     std::set<std::string> declaredLocals_;
 
+    // The block being checked, as Function::openScope numbered it: 0 at the function's top.
+    std::vector<int> scopes_;
+    int currentScope() const { return scopes_.empty() ? 0 : scopes_.back(); }
+    int openScope();
+    void closeScope();
+
     Symbol *declareName(const std::string &name, const Type *type);
     const Symbol *lookup(const std::string &name) const;
     void reportUndefined(const std::string &name);
@@ -98,7 +108,7 @@ private:
     const Type *common(const Type *a, const Type *b) const;
 
     void checkCondition(ExprPtr &expr);
-    void checkBlock(Block &body);
+    int checkBlock(Block &body);
 
     const Type *literalType(ArrayLit &node);
     void coerceLiteral(ArrayLit &node, const Type *arrayType);
