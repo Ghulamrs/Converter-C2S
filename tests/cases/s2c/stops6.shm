@@ -1,0 +1,7 @@
+fun <> = main() {
+  int s : 0
+  ? "before"
+  for i : 1 to 3 step s {
+    ? i
+  }
+}

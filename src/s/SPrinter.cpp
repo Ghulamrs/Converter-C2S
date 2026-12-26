@@ -7,13 +7,14 @@
 #include <vector>
 
 #include "SBeyond.h"
+#include "SCanon.h"
 
 namespace c2s {
 
 SPrinter::SPrinter() : depth_(0), scanned_(0), mapLine_(0), floor_(TierOr) {}
 
-SPrinter::Tier SPrinter::tierOf(shalimar::Binary::Op op) {
-    using Op = shalimar::Binary::Op;
+SPrinter::Tier SPrinter::tierOf(tree::Binary::Op op) {
+    using Op = tree::Binary::Op;
     switch (op) {
         case Op::Or:           return TierOr;
         case Op::And:          return TierAnd;
@@ -69,64 +70,70 @@ void SPrinter::sync() {
     }
 }
 
-void SPrinter::expr(shalimar::Expr &node, int floor) {
+void SPrinter::expr(tree::Expr &node, int floor) {
     const int saved = floor_;
     floor_ = floor;
     node.accept(*this);
     floor_ = saved;
 }
 
-void SPrinter::visit(shalimar::IntLit &node) {
+void SPrinter::visit(tree::IntLit &node) {
     char buffer[16];
     std::snprintf(buffer, sizeof buffer, "%d", static_cast<int>(node.value()));
     out_ += buffer;
 }
 
-void SPrinter::visit(shalimar::RealLit &node) {
+void SPrinter::visit(tree::RealLit &node) {
     out_ += spellReal(node.value());
 }
 
-void SPrinter::visit(shalimar::Var &node) {
+void SPrinter::visit(tree::Var &node) {
     out_ += node.name();
 }
 
-void SPrinter::visit(shalimar::Convert &node) {
+void SPrinter::visit(tree::Convert &node) {
 
-    const shalimar::Type *to = node.type();
+    const tree::Type *to = node.type();
+    if (to == tree::Type::charType()) {
+        const tree::IntLit *code = dynamic_cast<const tree::IntLit *>(&node.expr());
+        const int c = code != nullptr ? static_cast<int>(code->value()) : 0;
+        if ((c >= 32 && c < 127) || c == '\n' || c == '\t') {
+            out_ += SCanon::quoted(static_cast<unsigned char>(c));
+            return;
+        }
+    }
     out_ += to != nullptr ? to->spelling() : "int";
     out_ += '(';
     expr(node.expr(), TierOr);
     out_ += ')';
 }
 
-void SPrinter::visit(shalimar::Binary &node) {
+void SPrinter::visit(tree::Binary &node) {
     const Tier tier = tierOf(node.op());
     const bool parens = tier < floor_;
     if (parens) out_ += '(';
 
-    const bool rightAssociative = node.op() == shalimar::Binary::Op::Power;
+    const bool rightAssociative = node.op() == tree::Binary::Op::Power;
     const int leftFloor = rightAssociative ? tier + 1 : tier;
     const int rightFloor = rightAssociative ? tier : tier + 1;
 
     expr(node.lhs(), leftFloor);
     out_ += ' ';
-    out_ += shalimar::Binary::spelling(node.op());
+    out_ += tree::Binary::spelling(node.op());
     out_ += ' ';
     expr(node.rhs(), rightFloor);
 
     if (parens) out_ += ')';
 }
 
-void SPrinter::visit(shalimar::StrLit &node) {
+void SPrinter::visit(tree::StrLit &node) {
 
-    out_ += '"';
-    out_ += node.text();
-    out_ += '"';
+    out_ += SCanon::quoted(node.text());
 }
 
-void SPrinter::visit(shalimar::ArrayLit &node) {
+void SPrinter::visit(tree::ArrayLit &node) {
     out_ += '{';
-    std::vector<shalimar::ExprPtr> &elements = node.elements();
+    std::vector<tree::ExprPtr> &elements = node.elements();
     for (std::size_t i = 0; i < elements.size(); ++i) {
         if (i > 0) out_ += ", ";
         expr(*elements[i], TierOr);
@@ -134,18 +141,18 @@ void SPrinter::visit(shalimar::ArrayLit &node) {
     out_ += '}';
 }
 
-void SPrinter::visit(shalimar::Blank &) {
+void SPrinter::visit(tree::Blank &) {
 
 }
 
-void SPrinter::visit(shalimar::Index &node) {
+void SPrinter::visit(tree::Index &node) {
     expr(node.base(), TierPrimary);
     out_ += '[';
     expr(node.index(), TierOr);
     out_ += ']';
 }
 
-void SPrinter::visit(shalimar::Dim &node) {
+void SPrinter::visit(tree::Dim &node) {
     expr(*node.base(), TierPrimary);
     out_ += '.';
     if (node.spelling() == "dim") {
@@ -157,16 +164,16 @@ void SPrinter::visit(shalimar::Dim &node) {
     }
 }
 
-void SPrinter::visit(shalimar::Precision &node) {
+void SPrinter::visit(tree::Precision &node) {
     out_ += "prec(";
     expr(*node.places(), TierOr);
     out_ += ')';
 }
 
-void SPrinter::visit(shalimar::Call &node) {
+void SPrinter::visit(tree::Call &node) {
     out_ += node.callee();
     out_ += '(';
-    std::vector<shalimar::ExprPtr> &arguments = node.arguments();
+    std::vector<tree::ExprPtr> &arguments = node.arguments();
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         if (i > 0) out_ += ", ";
         expr(*arguments[i], TierOr);
@@ -174,33 +181,33 @@ void SPrinter::visit(shalimar::Call &node) {
     out_ += ')';
 }
 
-void SPrinter::declare(shalimar::Declare &node) {
+void SPrinter::declare(tree::Declare &node) {
 
-    const shalimar::Type *type = node.declaredType();
+    const tree::Type *type = node.declaredType();
     std::string text = type->scalar()->spelling();
     text += ' ';
     text += node.name();
 
     indent();
     out_ += text;
-    std::vector<shalimar::ExprPtr> &extents = node.extents();
+    std::vector<tree::ExprPtr> &extents = node.extents();
     for (std::size_t i = 0; i < extents.size(); ++i) {
         out_ += '[';
         expr(*extents[i], TierOr);
         out_ += ']';
     }
     if (node.initial() != nullptr) {
-        out_ += " : ";
+        out_ += node.isConst() ? " :: " : " : ";
         expr(*node.initial(), TierOr);
     }
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::Declare &node) {
+void SPrinter::visit(tree::Declare &node) {
     declare(node);
 }
 
-void SPrinter::visit(shalimar::Assign &node) {
+void SPrinter::visit(tree::Assign &node) {
     indent();
     expr(*node.target(), TierPrimary);
     out_ += " : ";
@@ -208,7 +215,7 @@ void SPrinter::visit(shalimar::Assign &node) {
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::CompoundAssign &node) {
+void SPrinter::visit(tree::CompoundAssign &node) {
     indent();
     expr(*node.target(), TierPrimary);
     out_ += node.isAdd() ? " +: " : " -: ";
@@ -216,11 +223,11 @@ void SPrinter::visit(shalimar::CompoundAssign &node) {
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::Print &node) {
+void SPrinter::visit(tree::Print &node) {
 
     indent();
     out_ += node.newline() ? "?" : "?\?";
-    std::vector<shalimar::ExprPtr> &items = node.items();
+    std::vector<tree::ExprPtr> &items = node.items();
     for (std::size_t i = 0; i < items.size(); ++i) {
         out_ += ' ';
 
@@ -247,10 +254,10 @@ void SPrinter::visit(shalimar::Print &node) {
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::Return &node) {
+void SPrinter::visit(tree::Return &node) {
     indent();
     out_ += "return";
-    std::vector<shalimar::ExprPtr> &exprs = node.exprs();
+    std::vector<tree::ExprPtr> &exprs = node.exprs();
     if (exprs.size() == 1) {
         out_ += ' ';
         expr(*exprs[0], TierOr);
@@ -265,7 +272,7 @@ void SPrinter::visit(shalimar::Return &node) {
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::MultiAssign &node) {
+void SPrinter::visit(tree::MultiAssign &node) {
     indent();
     out_ += '<';
     const std::vector<std::string> &names = node.names();
@@ -278,14 +285,14 @@ void SPrinter::visit(shalimar::MultiAssign &node) {
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::CallStmt &node) {
+void SPrinter::visit(tree::CallStmt &node) {
     indent();
     expr(*node.call(), TierPrimary);
     out_ += '\n';
 }
 
-void SPrinter::visit(shalimar::If &node) {
-    std::vector<shalimar::If::Branch> &branches = node.branches();
+void SPrinter::visit(tree::If &node) {
+    std::vector<tree::If::Branch> &branches = node.branches();
     for (std::size_t i = 0; i < branches.size(); ++i) {
         indent();
         // **`else if`, not `elseif`**: it makes the converted chain the picture of the C it came from, same words, same order, same layout, with only the condition losing its parentheses.
@@ -306,7 +313,7 @@ void SPrinter::visit(shalimar::If &node) {
     }
 }
 
-void SPrinter::visit(shalimar::While &node) {
+void SPrinter::visit(tree::While &node) {
     indent();
     out_ += "while ";
     expr(*node.condition(), TierOr);
@@ -316,7 +323,7 @@ void SPrinter::visit(shalimar::While &node) {
     out_ += "}\n";
 }
 
-void SPrinter::visit(shalimar::For &node) {
+void SPrinter::visit(tree::For &node) {
 
     indent();
     out_ += "for ";
@@ -335,15 +342,15 @@ void SPrinter::visit(shalimar::For &node) {
     out_ += "}\n";
 }
 
-void SPrinter::visit(shalimar::Break &) {
+void SPrinter::visit(tree::Break &) {
     line("break");
 }
 
-void SPrinter::visit(shalimar::Continue &) {
+void SPrinter::visit(tree::Continue &) {
     line("continue");
 }
 
-void SPrinter::statement(shalimar::Stmt &node) {
+void SPrinter::statement(tree::Stmt &node) {
     // Whatever has been written since the last statement - a `while ... {` header, a closing `}`, the blank line before a function - belongs to the construct that wrote it, and mapLine_ still names it.
     // So it is banked here, before this statement's own line takes over.
     sync();
@@ -368,7 +375,7 @@ void SPrinter::statement(shalimar::Stmt &node) {
     mapLine_ = enclosing;
 }
 
-void SPrinter::block(shalimar::Block &body) {
+void SPrinter::block(tree::Block &body) {
     ++depth_;
     for (std::size_t i = 0; i < body.size(); ++i) statement(*body[i]);
     --depth_;
@@ -377,10 +384,10 @@ void SPrinter::block(shalimar::Block &body) {
 // A function's body, which is a block plus one piece of punctuation: **a blank line between the declarations and the code**.
 // Shalimar gathers every declaration at the top of a function, so that run can be long, and without the gap the first real statement is just the next line down.
 // Only the leading run counts - a `Declare` further in belongs to whatever it sits among and gets no line of its own.
-void SPrinter::functionBody(shalimar::Block &body) {
+void SPrinter::functionBody(tree::Block &body) {
     std::size_t declarations = 0;
     while (declarations < body.size() &&
-           dynamic_cast<shalimar::Declare *>(body[declarations].get()) != nullptr) {
+           dynamic_cast<tree::Declare *>(body[declarations].get()) != nullptr) {
         ++declarations;
     }
 
@@ -395,7 +402,7 @@ void SPrinter::functionBody(shalimar::Block &body) {
     --depth_;
 }
 
-void SPrinter::functionHeader(const shalimar::Prototype &proto) {
+void SPrinter::functionHeader(const tree::Prototype &proto) {
     indent();
     out_ += "fun <";
     for (std::size_t i = 0; i < proto.outputs.size(); ++i) {
@@ -407,9 +414,9 @@ void SPrinter::functionHeader(const shalimar::Prototype &proto) {
     out_ += '(';
     for (std::size_t i = 0; i < proto.inputs.size(); ++i) {
         if (i > 0) out_ += ", ";
-        const shalimar::Param &param = proto.inputs[i];
+        const tree::Param &param = proto.inputs[i];
 
-        const shalimar::Type *type = param.type;
+        const tree::Type *type = param.type;
         const int rank = type != nullptr ? type->rank() : 0;
         if (param.byReference && rank == 0) out_ += '&';
         out_ += param.name;
@@ -424,7 +431,7 @@ void SPrinter::functionHeader(const shalimar::Prototype &proto) {
     out_ += "{\n";
 }
 
-std::string SPrinter::print(shalimar::Program &program) {
+std::string SPrinter::print(tree::Program &program) {
     out_.clear();
     depth_ = 0;
     map_.clear();
@@ -452,12 +459,12 @@ std::string SPrinter::print(shalimar::Program &program) {
     // The clause is nobody's line - it is a summary of the whole file - and it is banked before any function claims the text above it.
     sync();
 
-    const std::vector<shalimar::Program::Entry> &order = program.order();
+    const std::vector<tree::Program::Entry> &order = program.order();
     bool first = true;
     for (std::size_t i = 0; i < order.size(); ++i) {
-        const shalimar::Program::Entry &entry = order[i];
+        const tree::Program::Entry &entry = order[i];
         if (entry.isFunction) {
-            shalimar::Function &fn = *program.functions()[entry.index];
+            tree::Function &fn = *program.functions()[entry.index];
             if (fn.isRejected()) continue;
             if (!first) out_ += '\n';
             sync();
@@ -471,7 +478,7 @@ std::string SPrinter::print(shalimar::Program &program) {
             sync();
             mapLine_ = 0;
         } else {
-            shalimar::Stmt &global = *program.globals()[entry.index];
+            tree::Stmt &global = *program.globals()[entry.index];
             statement(global);
         }
         first = false;
@@ -480,7 +487,7 @@ std::string SPrinter::print(shalimar::Program &program) {
     return out_;
 }
 
-std::string SPrinter::printExpr(shalimar::Expr &node) {
+std::string SPrinter::printExpr(tree::Expr &node) {
     std::string kept;
     kept.swap(out_);
     expr(node, TierOr);

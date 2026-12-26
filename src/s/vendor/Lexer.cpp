@@ -1,97 +1,103 @@
-
+// Lexer.cpp - 2026-12-23 - G. R. Akhtar
+// Reads a source text into tokens: words and keywords, numbers, text and
+// char literals with their escapes, punctuation, and '//' comments dropped.
+// ISO C++14.
 #include "Token.h"
 
-#include <cerrno>
-#include <cmath>
+#include <cfloat>
 #include <cstdlib>
 
 namespace shalimar {
+
 namespace {
 
-bool isAsciiDigit(char c) { return c >= '0' && c <= '9'; }
-
-bool isAsciiLetter(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-bool startsIdentifier(char c) { return isAsciiLetter(c) || c == '_'; }
-bool continuesIdentifier(char c) { return isAsciiLetter(c) || isAsciiDigit(c) || c == '_'; }
-
-char lowered(char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; }
+bool isDigit(char c) { return c >= '0' && c <= '9'; }
+bool isLetter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool startsWord(char c) { return isLetter(c) || c == '_'; }
+bool continuesWord(char c) { return isLetter(c) || isDigit(c) || c == '_'; }
 
 std::string lowercased(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) out.push_back(lowered(c));
+    std::string out(s);
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return out;
 }
 
-struct Scalar {
-    unsigned value;
-    size_t length;
+struct Keyword {
+    const char* word;
+    Token::Kind kind;
 };
 
-Scalar decodeUtf8(const std::string& s, size_t i) {
-    unsigned char b0 = static_cast<unsigned char>(s[i]);
-    size_t extra = 0;
-    unsigned value = 0;
-    if (b0 < 0x80) {
-        return Scalar{b0, 1};
-    } else if ((b0 & 0xE0) == 0xC0) {
-        extra = 1; value = b0 & 0x1Fu;
-    } else if ((b0 & 0xF0) == 0xE0) {
-        extra = 2; value = b0 & 0x0Fu;
-    } else if ((b0 & 0xF8) == 0xF0) {
-        extra = 3; value = b0 & 0x07u;
-    } else {
-        return Scalar{b0, 1};
+const Keyword kKeywords[] = {
+    {"if", Token::If},         {"else", Token::Else},         {"while", Token::While},
+    {"for", Token::For},       {"to", Token::To},             {"step", Token::Step},
+    {"fun", Token::Fun},       {"uses", Token::Uses},
+    {"return", Token::Return}, {"break", Token::Break},       {"continue", Token::Continue},
+    {"int", Token::Int},       {"real", Token::Real},         {"char", Token::Char}
+};
+
+struct CodePoint {
+    unsigned long          value;
+    std::string::size_type length;
+    CodePoint(unsigned long codePoint, std::string::size_type byteCount) : value(codePoint), length(byteCount) {}
+};
+
+CodePoint decodeUtf8(const std::string& s, std::string::size_type i) {
+    const auto first = static_cast<unsigned char>(s[i]);
+    std::string::size_type extra = 0;
+    unsigned long value = 0;
+    if (first < 0x80) return CodePoint(first, 1);
+    else if ((first & 0xE0) == 0xC0) { extra = 1; value = first & 0x1Fu; }
+    else if ((first & 0xF0) == 0xE0) { extra = 2; value = first & 0x0Fu; }
+    else if ((first & 0xF8) == 0xF0) { extra = 3; value = first & 0x07u; }
+    else return CodePoint(first, 1);
+
+    if (i + extra >= s.size()) return CodePoint(first, 1);
+    for (std::string::size_type k = 1; k <= extra; ++k) {
+        const auto next = static_cast<unsigned char>(s[i + k]);
+        if ((next & 0xC0) != 0x80) return CodePoint(first, 1);
+        value = (value << 6) | (next & 0x3Fu);
     }
-    if (i + extra >= s.size()) return Scalar{b0, 1};
-    for (size_t k = 1; k <= extra; ++k) {
-        unsigned char b = static_cast<unsigned char>(s[i + k]);
-        if ((b & 0xC0) != 0x80) return Scalar{b0, 1};
-        value = (value << 6) | (b & 0x3Fu);
-    }
-    return Scalar{value, extra + 1};
+    return CodePoint(value, extra + 1);
 }
 
-std::string codePointName(unsigned value) {
+std::string codePointName(unsigned long value) {
     static const char* hex = "0123456789ABCDEF";
     std::string digits;
-    unsigned v = value;
     do {
-        digits.insert(digits.begin(), hex[v & 0xFu]);
-        v >>= 4;
-    } while (v != 0);
+        digits.insert(digits.begin(), hex[value & 0xFu]);
+        value >>= 4;
+    } while (value != 0);
     while (digits.size() < 4) digits.insert(digits.begin(), '0');
     return "U+" + digits;
 }
 
 class Lexer {
 public:
-    explicit Lexer(const std::string& source) : src_(source) {}
+    explicit Lexer(const std::string& source)
+        : src_(source) {}
 
     LexResult run() {
-        while (i_ < src_.size()) {
+        while (at_ < src_.size()) {
             tokenLine_ = line_;
-            tokenCol_ = static_cast<int>(i_ - lineStart_) + 1;
-            if (!step()) return result_;
+            tokenCol_ = static_cast<int>(at_ - lineStart_) + 1;
+            if (!step()) break;
         }
         return result_;
     }
 
 private:
-    const std::string& src_;
-    size_t i_ = 0;
-    int line_ = 1;
-    int tokenLine_ = 1;
-    int tokenCol_ = 1;
-    size_t lineStart_ = 0;  // where the current line starts in src_
-    LexResult result_;
+    using Pos = std::string::size_type;
 
-    char at(size_t k) const { return k < src_.size() ? src_[k] : '\0'; }
-    char cur() const { return at(i_); }
-    char next() const { return at(i_ + 1); }
+    const std::string& src_;
+    Pos                at_ = 0;
+    int                line_ = 1;
+    Pos                lineStart_ = 0;
+    int                tokenLine_ = 1;
+    int                tokenCol_ = 1;
+    LexResult          result_;
+
+    char charAt(Pos k) const { return k < src_.size() ? src_[k] : '\0'; }
 
     bool fail(const std::string& text) {
         result_.failed = true;
@@ -101,168 +107,227 @@ private:
         return false;
     }
 
-    void push(Tok kind) {
+    Token& push(Token::Kind kind) {
         Token t;
         t.kind = kind;
-        t.line = tokenLine_; t.col = tokenCol_;
+        t.line = tokenLine_;
+        t.col = tokenCol_;
         result_.tokens.push_back(t);
+        return result_.tokens.back();
     }
 
-    void pushOperator(const char* spelling) {
-        Token t;
-        t.kind = Tok::Operator;
-        t.line = tokenLine_; t.col = tokenCol_;
-        t.text = spelling;
-        result_.tokens.push_back(t);
+    bool take(Pos length, Token::Kind kind) {
+        at_ += length;
+        push(kind);
+        return true;
+    }
+
+    bool takeOperator(Pos length) {
+        push(Token::Operator).text = src_.substr(at_, length);
+        at_ += length;
+        return true;
     }
 
     bool step() {
-        char c = cur();
-
-        if (c == '/' && next() == '/') {
-            while (i_ < src_.size() && src_[i_] != '\n') ++i_;
+        const char c = src_[at_];
+        if (c == '/' && charAt(at_ + 1) == '/') {
+            while (at_ < src_.size() && src_[at_] != '\n') ++at_;
             return true;
         }
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-            if (c == '\n') { ++line_; lineStart_ = i_ + 1; }
-            ++i_;
+            if (c == '\n') { ++line_; lineStart_ = at_ + 1; }
+            ++at_;
             return true;
         }
-        if (c == '"') return string();
-        if (startsIdentifier(c)) return word();
-        if (isAsciiDigit(c)) return number();
+        if (src_.compare(at_, 3, "\"\"\"") == 0) return textBlock();
+        if (c == '"') return text();
+        if (c == '\'') return character();
+        if (startsWord(c)) return word();
+        if (isDigit(c)) return number();
         return punctuation();
     }
 
-    bool string() {
-        size_t j = i_ + 1;
-        while (j < src_.size() && src_[j] != '"' && src_[j] != '\n') ++j;
+    bool escape(const std::string& from, Pos& j, char& c) {
+        const char after = j < from.size() ? from[j] : '\0';
+        switch (after) {
+        case 'n':  c = '\n'; break;
+        case 't':  c = '\t'; break;
+        case '"':
+        case '\'':
+        case '\\': c = after; break;
+        default:
+            return fail(std::string("'\\") + (after == '\n' || after == '\0' ? std::string() : std::string(1, after)) +
+                        "' is not an escape - use \\n \\t \\\" \\' or \\\\");
+        }
+        ++j;
+        return true;
+    }
+
+    bool text() {
+        std::string value;
+        Pos j = at_ + 1;
+        while (j < src_.size() && src_[j] != '"' && src_[j] != '\n') {
+            char c = src_[j++];
+            if (c == '\\' && !escape(src_, j, c)) return false;
+            value += c;
+        }
         if (j >= src_.size() || src_[j] != '"') return fail("Unclosed string - add '\"'");
-        Token t;
-        t.kind = Tok::StringLiteral;
-        t.line = tokenLine_; t.col = tokenCol_;
-        t.text = src_.substr(i_ + 1, j - i_ - 1);
-        result_.tokens.push_back(t);
-        i_ = j + 1;
+        push(Token::StringLiteral).text = value;
+        at_ = j + 1;
+        return true;
+    }
+
+    // """ alone, lines of text, """ on a line of its own: the literal { "...", "..." },
+    // a string for each line. The margin before the closing quotes is not text.
+    bool textBlock() {
+        const std::string quotes(3, '"');
+        std::vector<std::string> rows;
+        Pos start = src_.find('\n', at_);
+        if (src_.find_first_not_of(" \t\r", at_ + 3) != start) return fail("The text begins on the line after " + quotes);
+
+        Pos margin = 0;
+        for (;;) {
+            if (start == std::string::npos) return fail("Unclosed text - add " + quotes + " on a line of its own");
+            const Pos end = src_.find('\n', ++start);
+            const Pos first = src_.find_first_not_of(" \t", start);
+            if (first != std::string::npos && src_.compare(first, 3, quotes) == 0) { margin = first - start; break; }
+            rows.push_back(src_.substr(start, end == std::string::npos ? end : end - start));
+            start = end;
+        }
+
+        push(Token::BraceOpen);
+        for (std::string& row : rows) {
+            ++line_;
+            tokenLine_ = line_;
+            if (!row.empty() && row[row.size() - 1] == '\r') row.erase(row.size() - 1);
+            Pos from = row.find_first_not_of(" \t");
+            from = from == std::string::npos ? row.size() : from;
+            from = from < margin ? from : margin;
+            tokenCol_ = static_cast<int>(from) + 1;
+            if (!textRow(row.substr(from))) return false;
+            push(Token::Comma);
+        }
+        if (rows.empty()) push(Token::StringLiteral);
+        else result_.tokens.pop_back();
+        ++line_;
+        lineStart_ = start;
+        at_ = start + margin + 3;
+        push(Token::BraceClose);
+        return true;
+    }
+
+    bool textRow(const std::string& row) {
+        std::string value;
+        for (Pos i = 0; i < row.size();) {
+            char c = row[i++];
+            if (c == '\\' && !escape(row, i, c)) return false;
+            value += c;
+        }
+        push(Token::StringLiteral).text = value;
+        return true;
+    }
+
+    bool character() {
+        Pos j = at_ + 1;
+        char c = j < src_.size() ? src_[j++] : '\n';
+        const bool plain = c != '\\';
+        if (!plain && !escape(src_, j, c)) return false;
+        if ((plain && c == '\n') || j >= src_.size() || src_[j] != '\'')
+            return fail("A char is one character between two ' - like 'a'");
+        Token& t = push(Token::CharLiteral);
+        t.text = src_.substr(at_, j + 1 - at_);
+        t.intValue = static_cast<unsigned char>(c);
+        at_ = j + 1;
         return true;
     }
 
     bool word() {
-        size_t j = i_;
-        while (j < src_.size() && continuesIdentifier(src_[j])) ++j;
-        std::string raw = src_.substr(i_, j - i_);
-        i_ = j;
+        Pos j = at_;
+        while (j < src_.size() && continuesWord(src_[j])) ++j;
+        const std::string raw = src_.substr(at_, j - at_);
+        at_ = j;
 
         const std::string key = lowercased(raw);
-        if (key == "if")       { push(Tok::If);       return true; }
-        if (key == "else")     { push(Tok::Else);     return true; }
-        if (key == "while")    { push(Tok::While);    return true; }
-        if (key == "for")      { push(Tok::For);      return true; }
-        if (key == "to")       { push(Tok::To);       return true; }
-        if (key == "step")     { push(Tok::Step);     return true; }
-        if (key == "fun")      { push(Tok::Fun);      return true; }
-        if (key == "uses")     { push(Tok::Uses);     return true; }
-        if (key == "return")   { push(Tok::Return);   return true; }
-        if (key == "break")    { push(Tok::Break);    return true; }
-        if (key == "continue") { push(Tok::Continue); return true; }
-        if (key == "int")      { push(Tok::Int);      return true; }
-        if (key == "real")     { push(Tok::Real);     return true; }
-        if (key == "char")     { push(Tok::Char);     return true; }
-
-        Token t;
-        t.kind = Tok::Identifier;
-        t.line = tokenLine_; t.col = tokenCol_;
-        t.text = raw;
-        result_.tokens.push_back(t);
+        for (const Keyword& keyword : kKeywords) {
+            if (key == keyword.word) { push(keyword.kind); return true; }
+        }
+        push(Token::Identifier).text = raw;
         return true;
     }
 
     bool number() {
-        size_t j = i_;
-        while (j < src_.size() && (isAsciiDigit(src_[j]) || src_[j] == '.')) ++j;
+        Pos j = at_;
+        while (j < src_.size() && (isDigit(src_[j]) || src_[j] == '.')) ++j;
         bool exponent = false;
         if (j < src_.size() && (src_[j] == 'e' || src_[j] == 'E')) {
-            size_t k = j + 1;
-            if (k < src_.size() && (src_[k] == '+' || src_[k] == '-')) ++k;
-            while (k < src_.size() && isAsciiDigit(src_[k])) ++k;
-            j = k;
+            ++j;
+            if (j < src_.size() && (src_[j] == '+' || src_[j] == '-')) ++j;
+            while (j < src_.size() && isDigit(src_[j])) ++j;
             exponent = true;
         }
-        std::string raw = src_.substr(i_, j - i_);
-        i_ = j;
+        const std::string raw = src_.substr(at_, j - at_);
+        at_ = j;
 
-        bool hasDot = raw.find('.') != std::string::npos;
-        if (hasDot || exponent) {
+        if (exponent || raw.find('.') != std::string::npos) {
             const char* begin = raw.c_str();
             char* end = nullptr;
-            errno = 0;
-            double value = std::strtod(begin, &end);
-            if (end != begin + raw.size() || end == begin || !std::isfinite(value)) {
-                return fail("Malformed number '" + raw + "'");
-            }
-            Token t;
-            t.kind = Tok::RealLiteral;
-            t.line = tokenLine_; t.col = tokenCol_;
-            t.realValue = value;
-            result_.tokens.push_back(t);
+            const double value = std::strtod(begin, &end);
+            const bool finite = value == value && value <= DBL_MAX && value >= -DBL_MAX;
+            if (end != begin + raw.size() || end == begin || !finite) return fail("Malformed number '" + raw + "'");
+            push(Token::RealLiteral).realValue = value;
             return true;
         }
 
-        const char* begin = raw.c_str();
-        char* end = nullptr;
-        errno = 0;
-        long long wide = std::strtoll(begin, &end, 10);
-        if (end != begin + raw.size() || errno == ERANGE ||
-            wide > 2147483647LL || wide < -2147483648LL) {
-            return fail("'" + raw + "' is too big for int - add '.'");
+        std::int64_t value = 0;
+        for (Pos i = 0; i < raw.size(); ++i) {
+            const std::int64_t digit = raw[i] - '0';
+            if (value > (2147483647L - digit) / 10) return fail("'" + raw + "' is too big for int - add '.'");
+            value = value * 10 + digit;
         }
-        Token t;
-        t.kind = Tok::IntLiteral;
-        t.line = tokenLine_; t.col = tokenCol_;
-        t.intValue = static_cast<int32_t>(wide);
-        result_.tokens.push_back(t);
+        push(Token::IntLiteral).intValue = value;
         return true;
     }
 
     bool punctuation() {
-        char c = cur();
-        char d = next();
-
-        if (c == '+' && d == ':') { i_ += 2; push(Tok::PlusAssign);  return true; }
-        if (c == '-' && d == ':') { i_ += 2; push(Tok::MinusAssign); return true; }
-        if (c == '!' && d == '=') { i_ += 2; pushOperator("!=");     return true; }
-        if (c == '<' && d == '=') { i_ += 2; pushOperator("<=");     return true; }
-        if (c == '>' && d == '=') { i_ += 2; pushOperator(">=");     return true; }
-        if (c == '?' && d == '?') { i_ += 2; push(Tok::PrintInline); return true; }
-        if (c == '?')             { i_ += 1; push(Tok::PrintLine);   return true; }
-
+        const char c = src_[at_];
+        const char d = charAt(at_ + 1);
+        if (c == ':' && d == ':') return take(2, Token::Define);
+        if (c == '+' && d == ':') return take(2, Token::PlusAssign);
+        if (c == '-' && d == ':') return take(2, Token::MinusAssign);
+        if ((c == '!' || c == '<' || c == '>') && d == '=') return takeOperator(2);
+        if (c == '?' && d == '?') return take(2, Token::PrintInline);
+        if (c == '?') return take(1, Token::PrintLine);
         if (c == '!') return fail("'!' is not a command - use '?\?' or '!='");
 
         switch (c) {
-        case '(': ++i_; push(Tok::ParensOpen);   return true;
-        case ')': ++i_; push(Tok::ParensClose);  return true;
-        case '{': ++i_; push(Tok::BraceOpen);    return true;
-        case '}': ++i_; push(Tok::BraceClose);   return true;
-        case '[': ++i_; push(Tok::BracketOpen);  return true;
-        case ']': ++i_; push(Tok::BracketClose); return true;
-        case ',': ++i_; push(Tok::Comma);        return true;
-        case '.': ++i_; push(Tok::Dot);          return true;
-        case ':': ++i_; push(Tok::Assign);       return true;
-        default: break;
+        case '(': return take(1, Token::ParensOpen);
+        case ')': return take(1, Token::ParensClose);
+        case '{': return take(1, Token::BraceOpen);
+        case '}': return take(1, Token::BraceClose);
+        case '[': return take(1, Token::BracketOpen);
+        case ']': return take(1, Token::BracketClose);
+        case ',': return take(1, Token::Comma);
+        case '.': return take(1, Token::Dot);
+        case ':': return take(1, Token::Assign);
+        case '-': case '+': case '*': case '/': case '%': case '^':
+        case '=': case '<': case '>': case '&': case '|':
+            return takeOperator(1);
+        default:
+            break;
         }
 
-        if (c == '-' || c == '+' || c == '*' || c == '/' || c == '%' || c == '^' ||
-            c == '=' || c == '<' || c == '>' || c == '&' || c == '|') {
-            const char spelling[2] = {c, '\0'};
-            ++i_;
-            pushOperator(spelling);
-            return true;
-        }
-
-        Scalar s = decodeUtf8(src_, i_);
-        std::string glyph = src_.substr(i_, s.length);
-        return fail("Unexpected character '" + glyph + "' (" + codePointName(s.value) + ")");
+        const CodePoint s = decodeUtf8(src_, at_);
+        return fail("Unexpected character '" + src_.substr(at_, s.length) + "' (" + codePointName(s.value) + ")");
     }
+};
+
+const char* const kSpellings[] = {
+    "", "number", "", "", "", "",
+    ":", "::", "+:", "-:", "?", "?\?",
+    "(", ")", "{", "}", "[", "]", ",", ".",
+    "if", "else", "while", "for", "to", "step", "fun", "return", "uses", "break", "continue",
+    "int", "real", "char",
+    ""
 };
 
 }
@@ -271,47 +336,20 @@ LexResult tokenize(const std::string& source) {
     return Lexer(source).run();
 }
 
-}
-
-namespace shalimar {
-
-std::string spellingOf(const Token& token) {
-    switch (token.kind) {
-    case Tok::IntLiteral:    return std::to_string(token.intValue);
-    case Tok::RealLiteral:   return "number";
-    case Tok::StringLiteral: return "\"" + token.text + "\"";
-    case Tok::Identifier:    return token.text;
-    case Tok::Operator:      return token.text;
-    case Tok::Assign:        return ":";
-    case Tok::PlusAssign:    return "+:";
-    case Tok::MinusAssign:   return "-:";
-    case Tok::PrintLine:     return "?";
-    case Tok::PrintInline:   return "?\?";
-    case Tok::ParensOpen:    return "(";
-    case Tok::ParensClose:   return ")";
-    case Tok::BraceOpen:     return "{";
-    case Tok::BraceClose:    return "}";
-    case Tok::BracketOpen:   return "[";
-    case Tok::BracketClose:  return "]";
-    case Tok::Comma:         return ",";
-    case Tok::Dot:           return ".";
-    case Tok::If:            return "if";
-    case Tok::Else:          return "else";
-    case Tok::While:         return "while";
-    case Tok::For:           return "for";
-    case Tok::To:            return "to";
-    case Tok::Step:          return "step";
-    case Tok::Fun:           return "fun";
-    case Tok::Uses:          return "uses";
-    case Tok::Return:        return "return";
-    case Tok::Break:         return "break";
-    case Tok::Continue:      return "continue";
-    case Tok::Int:           return "int";
-    case Tok::Real:          return "real";
-    case Tok::Char:          return "char";
-    case Tok::EndOfInput:    return "";
+std::string Token::spelling() const {
+    switch (kind) {
+    case IntLiteral: {
+        std::string digits;
+        std::int64_t v = intValue;
+        do { digits.insert(digits.begin(), static_cast<char>('0' + v % 10)); v /= 10; } while (v != 0);
+        return digits;
     }
-    return "";
+    case StringLiteral: return "\"" + text + "\"";
+    case CharLiteral:
+    case Identifier:
+    case Operator:      return text;
+    default:            return kSpellings[kind];
+    }
 }
 
 }

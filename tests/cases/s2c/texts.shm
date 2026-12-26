@@ -1,0 +1,67 @@
+uses strlen, strcmp, atoi, atof, toupper, len
+char title[][] : {"one", "three", ""}
+char line[12] : "global text too long"
+fun <int> = width(page[][]: char, row: int) {
+  return page[row].row * 100 + strlen(page[row])
+}
+fun <> = shout(s[]: char) {
+  for i < s.row {
+    if s[i] != char(0) { s[i] : char(toupper(int(s[i]))) }
+  }
+}
+fun <> = main() {
+  ? title title.row title.col line line.row
+  ? width(title, 1)
+  title[2] : "a very long row"
+  ? "[" + title[2] + "]"
+  shout(title[1])
+  shout(line)
+  ? title[1] line
+  char full[3]
+  full[0] : 'x'
+  full[1] : 'y'
+  full[2] : 'z'
+  ? full full + "!" strlen(full) (full = "xyz") (full < "xyza")
+  s : "ab" + full
+  ? s strlen(s)
+  char a[5]
+  a : full
+  ? a a.row
+  full : "longer"
+  ? full
+  char copy[5] : full + "123456"
+  ? copy
+  a : a + a
+  ? a
+  a +: a
+  ? a
+  if a + "!" != copy & "a" < 'b' + "" {
+    ? "joined in a condition"
+  }
+  int n : 0
+  while "x" + copy != "xlo1" & n < 3 {
+    n +: 1
+  }
+  ? n copy
+  ? "what?" "??!" "tab\there" "quote\"" 'q' '\'' '\\'
+  ? atoi("  -42abc") atof("2.5e1x") "abc".row len("four")
+  char grid[2][3]
+  grid[0][0] : 'a'
+  grid[1][2] : 'b'
+  ? "g" grid
+  char late : char(200)
+  ? int(late) (late > 'a')
+  text : "fixed"
+  text : "now longer"
+  ? text text.row
+  for i < 3 {
+    t : "abc"
+    t +: 'x'
+    t[0] : char(int('p') + i)
+    ? t
+  }
+  x : 'c'
+  ? x int(x) + 1 char(int(x) + 1)
+  char empty[4]
+  ? "[" + empty + "]" empty.row (empty = "")
+}

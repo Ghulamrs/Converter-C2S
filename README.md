@@ -1,8 +1,8 @@
 # Converter-C2S
 
 A source-to-source converter between **C89** and **Shalimar**, in both
-directions, built to the syntax rules that `Compiler-C` (`cc1`) and
-`Compiler-S` (`shc`) define.
+directions, built to the rules that the C compiler (`c90`) and the Shalimar
+compiler (`shalimar`, NewShalimar 2.0) define.
 
 ```
 c2s prime.c            # C89 -> Shalimar, to standard output
@@ -78,23 +78,16 @@ same thing said in two languages — a fixed number of decimal places — so
 zero-padding and `%.3s` is a truncation, and neither is what `prec` means.
 
 **And `?` writes a space after every item, which is the one difference this
-converter makes.** The language has no way to suppress it, and nothing to build
-text with either — no concatenation, no number-to-text builtin — so a line
-cannot be assembled as a single item instead. `printf("value %d.\n", n)` can
-only become `? "value" n "."`, which writes `value 5 .` where the C wrote
-`value 5.`.
+converter makes.** Texts and chars that stand together with no space between are
+joined first — `printf("Hello, %s!\n", who)` is `? "Hello," who + "!"` — and come
+out exactly. A number cannot be joined to a text, so `printf("value %d.\n", n)`
+can only become `? "value" n "."`, which writes `value 5 .` where the C wrote
+`value 5.`. It converts and warns, naming the line: a program that prints a space
+too many is still the program, and what must not happen is the difference going
+unsaid. `tests/cases/spacing/` compares such programs with every space removed.
 
-It converts and warns, naming the line. Refusing it stops a conversion over one
-space, and a program that prints a space too many is still the program; what
-must not happen is the difference going unsaid, which is what happened until
-2026-08-27 — the suite compares byte for byte and had no case with punctuation
-against a hole. `tests/cases/spacing/` is that case now: both programs are run
-and compared with every space removed, so a wrong number or a lost value still
-fails and only where the spaces fall is forgiven.
-
-A space in the format pays for the one `?` adds, so `"max %d min %d"` and
-`"plain %d and %d"` come out exactly, and only `"%d%d"`, `"(%d)"` and
-`"value %d."` gain one.
+A space in the format pays for the one `?` adds, so `"max %d min %d"` comes out
+exactly, and only a number with something straight beside it gains one.
 
 **A construct with no expression in the target language is a conversion
 error**, with the line, the column, the source quoted back and what to write
@@ -111,29 +104,28 @@ checks exactly that by compiling and running both sides.
 
 ## The two directions are not mirror images
 
-C89 is a general systems language; Shalimar is a small whole-program numeric
-language with three scalar types, no pointers, no aggregate but the array, no
-preprocessor, and a set of library functions each of which a file must borrow
-with `uses` before it may call it. So:
+C89 is a general systems language; Shalimar is a small whole-program language
+with three scalar types, no pointers, no aggregate but the array, no preprocessor,
+and library functions that a file borrows with `uses` before it calls them.
 
-- **C89 → Shalimar is mostly a rejection problem.** Most of C has no target.
-  The work is deciding precisely what cannot be said, saying where, and
-  lowering the handful of things that can be rewritten — `switch` into
-  `if`/`else if`/`else`, `do`-`while` into `while`, `?:` into a branch — over
-  the target of an assignment, or over two returns — block-scoped
-  declarations to the top of the function.
-- **Shalimar → C89 is mostly a runtime problem.** Nearly every construct has a
-  C89 spelling, but arrays carry their own extents, `char[]` is text with `+`
-  and comparison, and `?` prints — and C89 has none of those. Extents travel
-  as extra parameters; the rest is generated C.
+- **C89 → Shalimar is mostly a rejection problem.** Pointers, structures and `goto`
+  have no target, and are refused where they stand. What does have one:
+  `switch`, `do`-`while` and `?:` become branches and loops; an `enum` and a
+  constant `const` become `::` constants; a static local becomes a global; a
+  `char *` that only names a text is that text, and a list of them a table;
+  `strcpy` and `strcat` become `:` and `+:`; the values a C list leaves out are
+  written as the blanks Shalimar wants; `return 3` from `main` is `exit(3)`.
+- **Shalimar → C89 is mostly a runtime problem.** Arrays know their own sizes, a
+  text joins and compares, `?` prints and an int that overflows stops the program,
+  and C89 has none of it. Sizes travel as extra parameters, and the rest is a few
+  small functions written into the C when it needs them — the same message, exit
+  status and line as Shalimar's own.
 
-**Shalimar's int traps are carried across.** Shalimar makes passing the int
-limit a runtime error; C89 wraps and says nothing. So int `+`, `-` and `*`
-become calls to helpers that check first and stop the same way — the same
-message, on stdout, with the same exit status and the same line. It costs the
-generated C some of its readability, which is the price of the two programs
-answering alike. Reals are untouched, overflowing to infinity in both
-languages; divide and modulus are not checked yet.
+**What stays beyond, Shalimar → C89**: an array sized as the program runs, a row of
+numbers known by two names where the program could tell, rows as long as the lines
+read into them where that length is used, and functions written in C++. **What the C
+does not check**: an index outside its array, the depth of a recursion, and a global
+used before it is made. Shalimar stops the program at each; C does not say.
 
 ---
 
@@ -145,17 +137,16 @@ src/            the converter
   Diagnostics   every message a run produced; nothing here stops a run
   Options       the command line
   c/            the C89 front end: lexer, AST, parser, printer
-  s/            the Shalimar front end: lexer, AST, parser, printer
+  s/            the Shalimar side: Tree and SPrinter write it, SCanon reprints it
+  s/vendor/     the Shalimar compiler's own front end, copied - `make vendor`
   convert/      the two mappings, each lowering as it walks
 tests/          the differential suite
 docs/           ANALYSIS.md - why this is built the way it is
 ```
 
-Nothing here compiles or links Compiler-C's or Compiler-S's sources, and
-neither repository is modified. They are used as **oracles**: the test suite
+The two compilers are used as **oracles**: the test suite
 compiles every input with its owning compiler and every output with the other,
-runs both, and compares what they printed. That is what keeps two transcribed
-grammars honest.
+runs both, and compares what they printed.
 
 ---
 
@@ -167,5 +158,5 @@ make test         build, then run the differential suite
 make clean
 ```
 
-`make test` looks for `../Compiler-C/cc1.exe` and `../Compiler-S/shc.exe`;
-override with `CC1=` and `SHC=`.
+`make test` looks for a C compiler and a Shalimar compiler beside this tree;
+name them with `CC1=` and `SHC=`.

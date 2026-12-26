@@ -1,0 +1,70 @@
+uses abs, len
+real table[2][2] : {{1., 2.}, {3., half()}}
+int count : 2 * 3
+int size :: 4
+int all[size] : {1, , 3}
+fun <real> = half() { return 0.5 }
+fun <> = scale(m[][]: real, by: real) {
+  for i < m.row { for j < m.col { m[i][j] : m[i][j] * by } }
+}
+fun <real> = trace(m[][]: real) {
+  real t
+  for i < m.row { t +: m[i][i] }
+  return t
+}
+fun <int> = total(v[]: int) {
+  int t
+  for i < v.row { t +: v[i] }
+  return t
+}
+fun <> = put(v[]: int) {
+  v : {9, 8}
+}
+fun <> = cube(c[][][]: int) {
+  c[1][0][1] : c.dim(2) + c[0].col
+  ? c[1] c[1][0]
+}
+fun <> = swap(m[][]: real) {
+  real t[2]
+  t : m[0]
+  m[0] : {m[1][0], m[1][1]}
+  m[1] : {t[0], t[1]}
+}
+fun <> = main() {
+  ? table count all size
+  scale(table, 2.)
+  ? prec(1) table trace(table)
+  swap(table)
+  ? table prec(-1)
+  li : {count, abs(-count)}
+  ? total(all) total(li)
+  int v[5] : {1, 2, 3, 4, 5}
+  put(v)
+  ? v
+  int w[3]
+  w : v
+  ? w
+  v : w
+  ? v
+  v : {v[1], v[0], count}
+  ? v v.dim(0) v.dim(1) v.dim(count) len(v)
+  int c[2][2][3]
+  cube(c)
+  ? c
+  int m[2][3] : {{1, 2, 3}, {4, 5, 6}}
+  int o[2][3]
+  o : m
+  o[0][0] : 7
+  ? m o total(m[1]) m[0]
+  m : {{, , 1}, {, 2, }}
+  ? m
+  z : {{1.5, 2}, {3, 4}}
+  z[1][1] : 9
+  ? z trace(z)
+  real big[2][20]
+  big[1] : {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20}
+  ? big[1][19] big[0][3]
+  r : {0.5, 1}
+  big[0][1] : r[1]
+  ? r big[0][1]
+}

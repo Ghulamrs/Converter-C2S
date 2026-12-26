@@ -1,0 +1,16 @@
+// Assigning one whole array to another, and text as a value: a statement each here, and copies in C.
+fun <> = main() {
+  char label[4]
+  int row[3]
+  int copy[3]
+
+  row[0] : 1
+  row[1] : 2
+  row[2] : 3
+
+  label : "abc"
+  copy : row
+
+  ? row[0] copy[0]
+  return
+}

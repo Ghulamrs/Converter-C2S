@@ -62,16 +62,64 @@
     <ClCompile Include="src\c\CParser.cpp" />
     <ClCompile Include="src\c\CPreScan.cpp" />
     <ClCompile Include="src\c\CPrinter.cpp" />
+    <ClCompile Include="src\s\SCanon.cpp" />
     <ClCompile Include="src\s\SFrontEnd.cpp" />
     <ClCompile Include="src\s\SPrinter.cpp" />
-    <ClCompile Include="src\s\vendor\Ast.cpp" />
-    <ClCompile Include="src\s\vendor\Builtin.cpp" />
-    <ClCompile Include="src\s\vendor\Check.cpp" />
-    <ClCompile Include="src\s\vendor\Diag.cpp" />
-    <ClCompile Include="src\s\vendor\Lexer.cpp" />
-    <ClCompile Include="src\s\vendor\Parser.cpp" />
-    <ClCompile Include="src\s\vendor\Type.cpp" />
+    <ClCompile Include="src\s\Tree.cpp" />
+    <ClCompile Include="src\s\vendor\Ast.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Declarations.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Diag.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Include.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Lexer.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Libraries.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Library.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Parser.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Prelude.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Sema.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\SemaExpr.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\SemaStmt.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Source.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Target.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Text.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Tools.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\s\vendor\Types.cpp">
+      <ObjectFileName>$(IntDir)vendor\</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="src\convert\CToS.cpp" />
+    <ClCompile Include="src\convert\Facts.cpp" />
+    <ClCompile Include="src\convert\Helpers.cpp" />
     <ClCompile Include="src\convert\SToC.cpp" />
   </ItemGroup>
   <!-- the static VC++ runtime, as c90 and shalimar have it: the program needs no VC++ redistributable -->

@@ -8,6 +8,7 @@
 #include "c/CPrinter.h"
 #include "convert/CToS.h"
 #include "convert/SToC.h"
+#include "s/SCanon.h"
 #include "s/SFrontEnd.h"
 #include "s/SPrinter.h"
 
@@ -56,7 +57,7 @@ Converter::Result Converter::convert(const std::string &sourceText,
         }
 
         CToS converter(source, diagnostics, permissions);
-        std::unique_ptr<shalimar::Program> converted = converter.convert(*program);
+        std::unique_ptr<tree::Program> converted = converter.convert(*program);
 
         // What was dropped, said in the file itself and not only on the console: a reader of the Shalimar has no other way to learn that a guard stood here.
         // The value is written out wherever the name was used, because Shalimar has nowhere to put a name outside a function
@@ -95,32 +96,15 @@ Converter::Result Converter::convert(const std::string &sourceText,
 
     if (direction == Direction::ShalimarToC) {
         SFrontEnd frontEnd;
-        std::unique_ptr<shalimar::Program> program =
-            frontEnd.parseAndCheck(source, diagnostics);
-        if (program == nullptr || diagnostics.hasErrors()) {
+        Reading reading;
+        if (!frontEnd.parse(source, diagnostics, reading) || !frontEnd.check(diagnostics, reading)) {
             result.diagnostics = diagnostics.messages();
             result.summary = diagnostics.summary();
             return result;
         }
 
-        SToC converter(source, diagnostics);
-        std::unique_ptr<CProgram> converted = converter.convert(*program);
-
-        std::string text;
-        if (emitIncludes) {
-            std::vector<std::string> includes = converter.includes();
-            for (std::size_t i = 0; i < includes.size(); ++i) {
-                text += "#include <" + includes[i] + ">\n";
-            }
-            if (!includes.empty()) text += "\n";
-        }
-        const std::string preamble = converter.preamble();
-        if (!preamble.empty()) {
-            text += preamble;
-            text += "\n";
-        }
-        CPrinter printer;
-        text += printer.print(*converted);
+        SToC converter(reading, diagnostics);
+        const std::string text = converter.convert(emitIncludes);
 
         result.output = text;
         result.beyondCount = converter.beyondCount();
@@ -147,15 +131,15 @@ Converter::Result Converter::canonicalise(const std::string &sourceText,
     if (direction == Direction::ShalimarToC) {
 
         SFrontEnd frontEnd;
-        std::unique_ptr<shalimar::Program> program =
-            frontEnd.parseAndCheck(source, diagnostics);
-        if (program == nullptr || diagnostics.hasErrors()) {
+        Reading reading;
+        const bool isParsed = frontEnd.parse(source, diagnostics, reading);
+        const std::string printed = isParsed ? SCanon(reading).print() : std::string();
+        if (!isParsed || !frontEnd.check(diagnostics, reading)) {
             result.diagnostics = diagnostics.messages();
             result.summary = diagnostics.summary();
             return result;
         }
-        SPrinter printer;
-        result.output = printer.print(*program);
+        result.output = printed;
         result.ok = true;
     } else {
 

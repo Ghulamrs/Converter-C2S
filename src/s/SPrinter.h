@@ -4,47 +4,47 @@
 #include <string>
 #include <vector>
 
-#include "vendor/Ast.h"
+#include "Tree.h"
 
 namespace c2s {
 
-class SPrinter : public shalimar::NodeVisitor {
+class SPrinter : public tree::NodeVisitor {
 public:
     SPrinter();
 
-    std::string print(shalimar::Program &program);
+    std::string print(tree::Program &program);
 
-    std::string printExpr(shalimar::Expr &expr);
+    std::string printExpr(tree::Expr &expr);
 
     /// The source line each printed line came from, indexed by printed line minus one; valid after `print`, 0 where no statement owns the line, and the numbers are the input's (CLAUDE.md, "The line map").
     const std::vector<int> &lineMap() const { return map_; }
 
     static std::string spellReal(double value);
 
-    void visit(shalimar::IntLit &) override;
-    void visit(shalimar::RealLit &) override;
-    void visit(shalimar::Var &) override;
-    void visit(shalimar::Convert &) override;
-    void visit(shalimar::Binary &) override;
-    void visit(shalimar::Declare &) override;
-    void visit(shalimar::Assign &) override;
-    void visit(shalimar::CompoundAssign &) override;
-    void visit(shalimar::Print &) override;
-    void visit(shalimar::If &) override;
-    void visit(shalimar::While &) override;
-    void visit(shalimar::For &) override;
-    void visit(shalimar::Break &) override;
-    void visit(shalimar::Continue &) override;
-    void visit(shalimar::Call &) override;
-    void visit(shalimar::Return &) override;
-    void visit(shalimar::MultiAssign &) override;
-    void visit(shalimar::CallStmt &) override;
-    void visit(shalimar::StrLit &) override;
-    void visit(shalimar::ArrayLit &) override;
-    void visit(shalimar::Blank &) override;
-    void visit(shalimar::Index &) override;
-    void visit(shalimar::Dim &) override;
-    void visit(shalimar::Precision &) override;
+    void visit(tree::IntLit &) override;
+    void visit(tree::RealLit &) override;
+    void visit(tree::Var &) override;
+    void visit(tree::Convert &) override;
+    void visit(tree::Binary &) override;
+    void visit(tree::Declare &) override;
+    void visit(tree::Assign &) override;
+    void visit(tree::CompoundAssign &) override;
+    void visit(tree::Print &) override;
+    void visit(tree::If &) override;
+    void visit(tree::While &) override;
+    void visit(tree::For &) override;
+    void visit(tree::Break &) override;
+    void visit(tree::Continue &) override;
+    void visit(tree::Call &) override;
+    void visit(tree::Return &) override;
+    void visit(tree::MultiAssign &) override;
+    void visit(tree::CallStmt &) override;
+    void visit(tree::StrLit &) override;
+    void visit(tree::ArrayLit &) override;
+    void visit(tree::Blank &) override;
+    void visit(tree::Index &) override;
+    void visit(tree::Dim &) override;
+    void visit(tree::Precision &) override;
 
 private:
 
@@ -58,14 +58,14 @@ private:
         TierPrimary = 7
     };
 
-    static Tier tierOf(shalimar::Binary::Op op);
+    static Tier tierOf(tree::Binary::Op op);
 
-    void expr(shalimar::Expr &node, int floor);
-    void statement(shalimar::Stmt &node);
-    void block(shalimar::Block &body);
-    void functionBody(shalimar::Block &body);
-    void functionHeader(const shalimar::Prototype &proto);
-    void declare(shalimar::Declare &node);
+    void expr(tree::Expr &node, int floor);
+    void statement(tree::Stmt &node);
+    void block(tree::Block &body);
+    void functionBody(tree::Block &body);
+    void functionHeader(const tree::Prototype &proto);
+    void declare(tree::Declare &node);
 
     void indent();
     void line(const std::string &text);

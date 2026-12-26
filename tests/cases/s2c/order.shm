@@ -1,0 +1,54 @@
+uses max, min
+int g : 1
+fun <int> = bump() {
+  g +: 1
+  return g
+}
+fun <int> = say(n: int) {
+  ? "say" n
+  return n
+}
+fun <int, real> = two(a: int) {
+  g : g * 2
+  return (a + g, a / 2.0)
+}
+fun <int> = sum3(a: int, b: int, c: int) {
+  return a * 100 + b * 10 + c
+}
+fun <int> = firsts(v[]: int, k: int) {
+  v[0] +: k
+  return v[0]
+}
+fun <> = main() {
+  ? g + bump() bump() + g g - bump() * g
+  ? sum3(g, bump(), g) sum3(say(1), say(2), say(3))
+  int v[4] : {5, 6, 7, 8}
+  ? v[0] + firsts(v, 3) v[0]
+  v[bump() - bump() + 1] : g
+  ? v
+  v[1] +: firsts(v, 2) * v[0]
+  ? v
+  int m[3][3]
+  m[say(1)][say(2)] : say(9)
+  ? m
+  if say(4) > say(3) & say(0) = 1 | say(5) = 5 {
+    ? "both sides"
+  } else if say(6) = 6 {
+    ? "no"
+  }
+  int n : 3
+  while n > 0 & say(n) > 0 {
+    n -: 1
+  }
+  ? two(3) g
+  <a, b> : two(g)
+  ? a b
+  <g, r> : two(1)
+  ? g r
+  two(5)
+  ? g
+  for i : bump() to bump() + 2 {
+    ? i
+  }
+  ? max(bump(), bump()) min(g, bump())
+}

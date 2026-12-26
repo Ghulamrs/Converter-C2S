@@ -1,0 +1,5 @@
+fun <> = main() {
+  real big : 3e9
+  ? 'a' int(-2147483648.5)
+  ? int(big)
+}

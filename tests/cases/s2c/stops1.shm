@@ -1,0 +1,7 @@
+uses abs
+fun <> = main() {
+  int zero : 0
+  ? "go" 2147483647 -2147483647 - 1 abs(-5)
+  ?? "partial"
+  ? 5 % zero
+}

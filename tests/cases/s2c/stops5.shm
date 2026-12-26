@@ -1,0 +1,6 @@
+fun <> = main() {
+  int m : -2147483647 - 1
+  int one : -1
+  ? m % one
+  ? m / one
+}

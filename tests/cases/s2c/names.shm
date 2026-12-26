@@ -1,0 +1,39 @@
+uses sin, sqrt
+int double : 2
+real while_v : 1.5
+int register : 7
+fun <int> = printf(int_v: int, long: real) {
+  return int_v + int(long)
+}
+fun <int> = strlen(s[]: char) {
+  return s.row
+}
+fun <real> = index(x: real) {
+  return x + 1.
+}
+fun <> = goto(&struct: int, void[]: int) {
+  struct +: void[0]
+}
+fun <> = main() {
+  int printf : printf(1, 2.9)
+  ? printf strlen("abc") index(2.)
+  int g : register
+  list : {4, 5}
+  goto(g, list)
+  ? g double while_v
+  int register : register + 1
+  ? register
+  for i : 0 to 2 {
+    for k : i to i + 1 {
+      ?? k
+    }
+    ? "" i
+  }
+  real pi : pi * 2.
+  ? pi e
+  int malloc[3] : {1, 2, 3}
+  memcpy : malloc[1]
+  ? malloc memcpy sqrt(4.)
+  int c2s_t1 : 4
+  ? c2s_t1
+}

@@ -1,0 +1,77 @@
+fun <int> = down(n: int) {
+  int total : 0
+  for i : n to 1 step -1 { total : total * 3 + i }
+  return total
+}
+fun <> = main() {
+  int n : 5
+  for i < n {
+    n -: 1
+    ?? i n
+  }
+  ?
+  for i < 6 {
+    ?? i
+    i +: 2
+    ?? i
+  }
+  ?
+  int by : 2
+  for i : 0 to 9 step by {
+    ?? i
+  }
+  ?
+  by : -3
+  for i : 9 to 0 step by {
+    ?? i
+  }
+  ?
+  for i < -3 step -1 {
+    ?? i
+  }
+  ?
+  for i : 2147483645 to 2147483647 {
+    ?? i
+  }
+  ?
+  for i : -2147483647 to -2147483647 - 1 step -1 {
+    ?? i
+  }
+  ?
+  for i : 0 to 2000000000 step 1500000000 {
+    ?? i
+  }
+  ?
+  ? down(5)
+  real h : 0.1
+  for x : h to 5 * h step h {
+    ?? prec(2) x
+  }
+  ?
+  for x : 3 to 1.5 step -0.5 {
+    ?? prec(1) x
+  }
+  ?
+  for i < 3 {
+    if i = 1 { continue }
+    for j < 5 {
+      if j = 2 { break }
+      ?? i j
+    }
+  }
+  ?
+  int k : 0
+  while 1 {
+    k +: 1
+    if k > 4 { break }
+  }
+  ? k
+  while h { h : 0. }
+  if h | k {
+    ? "real truth" h
+  }
+  ? 7 / -2 -7 % 3 7 % -3 2 ^ 10 -2 ^ 2 2 ^ 3 ^ 2 10 - 3 - 2 100 / 7 / 2
+  ? 1.0 / 3 2 * 3.5 (1 + 2) / 2. 7 / 2 * 1. 5 % 2.5
+  ? int(-2.7) int(2.7) real(3) -5
+  ? (1 < 2) (1. >= 2.) (3 = 3.) (1 != 1)
+}

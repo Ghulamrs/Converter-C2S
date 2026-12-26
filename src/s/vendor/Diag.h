@@ -1,60 +1,50 @@
-
+// Diag.h - 2026-12-23 - G. R. Akhtar
+// The messages of one compilation, kept in the order they were found and
+// written as "path:line:col: error: text" with the source line and a caret.
+// ISO C++14.
 #pragma once
+
+#include "Source.h"
 
 #include <string>
 #include <vector>
 
 namespace shalimar {
 
-enum class Severity { Error, Warning };
-
 struct Message {
-    Severity severity;
-    int line;
+    bool        isError;
+    int         line;
+    int         col;
     std::string text;
-
-    int unit = 0;
-    int col = 0;        // 1-based; 0 when the message names no column
-
-    std::string formatted(const std::vector<std::string> &units) const;
+    Message(bool error, int sourceLine, int column, const std::string& message)
+        : isError(error), line(sourceLine), col(column), text(message) {}
 };
 
 class Diagnostics {
 public:
-    void error(int line, const std::string& text);
+
+    // Lines are numbered through the whole Source; messages name the file and the line in it.
+    void setSource(const Source& source) { source_ = &source; }
+
+    void error(int line, const std::string& text) { error(line, 0, text); }
+    void error(int line, int col, const std::string& text);
     void warning(int line, const std::string& text);
-    void error(int unit, int line, const std::string& text);
-    void warning(int unit, int line, const std::string& text);
-    void error(int unit, int line, int col, const std::string& text);
 
-    void nameUnits(const std::vector<std::string>& names) { units_ = names; }
-    // the units' paths as given and their text: a message then reads "path:line:col: error: text", with the line and
-    // a caret under the column, as c90's and cpp11's do
-    void pathUnits(const std::vector<std::string>& paths) { paths_ = paths; }
-    void sourceOf(int unit, const std::string& text) {
-        if (unit < 0) return;
-        if (sources_.size() <= static_cast<size_t>(unit)) sources_.resize(static_cast<size_t>(unit) + 1);
-        sources_[static_cast<size_t>(unit)] = text;
-    }
+    bool        hasErrors() const { return errors_ > 0; }
+    int         errorCount() const { return errors_; }
+    std::string text() const;
+    const std::vector<Message>& messages() const { return messages_; }   // for c2s, which reports them its own way
 
-    void unsupported(int line, const std::string& what);
-
-    bool hasUnsupported() const { return !unsupported_.empty(); }
-    const std::vector<Message>& unsupportedItems() const { return unsupported_; }
-
-    bool hasErrors() const { return errors_ > 0; }
-    const std::vector<Message>& messages() const { return messages_; }
-    void writeTo(std::string& out) const;
+    // A line as a message names it: its number, and its file's name when that is an included one.
+    std::string place(int line) const;
+    bool        isIncluded(int line) const;
 
 private:
     std::vector<Message> messages_;
-    std::vector<Message> unsupported_;
-    std::vector<std::string> units_;
-    std::vector<std::string> paths_;
-    std::vector<std::string> sources_;
-    int errors_ = 0;
+    const Source*        source_ = nullptr;
+    int                  errors_ = 0;
 
-    std::string gnu(const Message& m) const;
+    std::string format(const Message& message) const;
 };
 
 }

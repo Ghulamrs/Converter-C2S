@@ -1,97 +1,93 @@
-
+// Parser.h - 2026-12-23 - G. R. Akhtar
+// Recursive descent from tokens to the syntax tree. The first error ends the
+// parse: one message, and no tree.
+// ISO C++14.
 #pragma once
 
 #include "Ast.h"
 #include "Diag.h"
 #include "Token.h"
 
-#include <memory>
-#include <string>
-#include <vector>
-
 namespace shalimar {
 
 class Parser {
 public:
+    Parser(const std::vector<Token>& tokens, Diagnostics& diagnostics, Arena& arena);
 
-    Parser(const std::vector<Token> &tokens, Diagnostics &diagnostics, int unit = 0);
-
-    std::unique_ptr<Program> parse();
+    // False when the file does not parse; the reason is in the diagnostics.
+    bool parse(Program& program);
 
 private:
-    const std::vector<Token> &tokens_;
-    Diagnostics &diag_;
-    size_t index_ = 0;
-    bool failed_ = false;
-    int unit_ = 0;
+    using Pos = std::vector<Token>::size_type;
 
-    const Token &peek(size_t ahead = 0) const;
-    const Token &current() const { return peek(0); }
-    bool at(Tok kind) const { return current().kind == kind; }
+    const std::vector<Token>& tokens_;
+    Diagnostics&              diag_;
+    Arena&                    arena_;
+    Pos                       at_ = 0;
+    bool                      failed_ = false;
+    int                       loopDepth_ = 0;
+    int                       nesting_ = 0;    // brackets, blocks and signs open around the current token
 
-    // A branch is written `else if`, in two words. There is no `elseif`: not
-    // as a keyword, and not as a reserved name either - the word is an
-    // ordinary identifier and a program may use it for one.
-    bool atElseIf() const {
-        return at(Tok::Else) && peek(1).kind == Tok::If;
-    }
-    bool atOperator(const char *spelling) const;
-    const Token &advance();
-    bool match(Tok kind);
-
-    void fail(const std::string &text);
-    void fail(int line, const std::string &text);
-    void fail(int line, int col, const std::string &text);
-    bool expect(Tok kind, const std::string &text);
-    bool expectClose(Tok kind, const Token &open);
+    const Token& peek(Pos ahead = 0) const;
+    bool         at(Token::Kind kind) const { return peek().kind == kind; }
+    bool         atOperator(const char* spelling) const;
+    const Token& advance();
+    bool         match(Token::Kind kind);
+    bool         startsLine(Pos at) const;
 
     std::string unexpected() const;
-    void failUnexpected() { fail(unexpected()); }
-    int lastLine() const;
+    void        fail(const std::string& text);
+    void        fail(int line, const std::string& text);
+    void        fail(int line, int col, const std::string& text);
+    bool        expect(Token::Kind kind);
+    bool        expectClose(Token::Kind kind, const Token& open);
 
-    bool startsLine(size_t at) const;
+    bool        atDeclaration() const;
+    bool        atOldConstant() const;
+    bool        atQualifiedCall() const;
+    bool        atAssignment() const;
+    bool        atMultiAssign(Pos start) const;
+    bool        startsTerm() const;
+    bool        startsStatement(Pos at) const;
+    bool        groupHasComma(Pos start) const;
+    Pos         afterIndexes(Pos at) const;
+    static bool assigns(const Token& token);
+    static bool assignsOrEquals(const Token& token);
 
-    bool startsTerm() const;
+    const Type* scalarType();
+    bool        parseUses(Program& program);
+    bool        parsePrototype(Prototype& proto);
+    bool        parseForeignName(Prototype& proto);
+    Function*   parseFunction();
+    Block       parseBlock();
+    Block       parseLoopBody();
 
-    bool looksLikeNewStatement(size_t at) const;
-    bool looksLikeMultiAssignHeader(size_t start) const;
-    bool parenGroupHasTopLevelComma(size_t start) const;
+    Stmt* parseStatement();
+    Stmt* parseDeclaration();
+    Stmt* parseAssignment();
+    Stmt* parseMultiAssign();
+    Stmt* parseCall();
+    Stmt* parseReturn();
+    Stmt* parsePrint();
+    Stmt* parseIf();
+    Stmt* parseWhile();
+    Stmt* parseFor();
+    Stmt* parseJump();
 
-    bool parsePrototype(Prototype &proto);
-    bool parseUses(Program &program);
-    std::unique_ptr<Function> parseFunction();
-    Block parseBlock();
-    StmtPtr parseStatement();
-    StmtPtr parseStatementBody();
-    StmtPtr parseDeclaration();
-    StmtPtr parseAssignment();
-    StmtPtr parsePrint();
-    StmtPtr parseReturn();
-    StmtPtr parseMultiAssign();
-    StmtPtr parseIf();
-    StmtPtr parseWhile();
-    StmtPtr parseFor();
+    Expr* parseInitializer();
+    Expr* parseArrayLiteral();
+    Expr* parseExpression();
+    Expr* parseBinary(int level);
+    Expr* parsePower();
+    Expr* parsePrimary();
+    Expr* parseNested();
+    Expr* parsePostfix(Expr* base);
+    Expr* parseIndexes(Expr* base);
 
-    int loopDepth_ = 0;
-
-
-    bool atDeclaration() const;
-    bool atQualifiedCall() const;
-    const Type *scalarTypeHere();
-
-    ExprPtr parseExpression();
-    ExprPtr parseOr();
-    ExprPtr parseAnd();
-    ExprPtr parseComparison();
-    ExprPtr parseAdditive();
-    ExprPtr parseMultiplicative();
-    ExprPtr parsePower();
-    ExprPtr parsePrimary();
-    ExprPtr parsePostfix(ExprPtr base);
-    ExprPtr parseInitializer();
-    ExprPtr parseArrayLiteral();
-
-    bool atPrecisionDirective() const;
+    bool  nests();
+    Expr* whole(Expr* node);
+    Expr* binary(Expr::Op op, Expr* left, Expr* right);
+    Expr* intLiteral(std::int64_t value, int line);
 };
 
 }

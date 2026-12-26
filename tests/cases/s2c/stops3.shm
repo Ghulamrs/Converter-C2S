@@ -1,0 +1,5 @@
+fun <> = main() {
+  int n : 256
+  ? char(n - 191)
+  ? char(n)
+}

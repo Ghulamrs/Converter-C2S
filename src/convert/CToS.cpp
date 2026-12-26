@@ -6,7 +6,7 @@
 #include "../Diagnostics.h"
 #include "../Source.h"
 #include "../s/SBeyond.h"
-#include "../s/vendor/Builtin.h"
+#include "../s/vendor/Library.h"
 
 namespace c2s {
 
@@ -20,7 +20,7 @@ bool isShalimarReserved(const std::string &name) {
         // Exactly the words Shalimar reserves, and no more: a name renamed here for no reason is a name the reader has to reconcile against its C original.
         // `elseif` is gone from the language and `prec` was never reserved - it is a directive recognised by position, and a program may call a variable `prec`.
         // Both were in this list and neither belonged.
-        "if", "else", "while", "for", "to", "step", "fun", "return",
+        "if", "else", "while", "for", "to", "step", "fun", "uses", "return",
         "break", "continue", "int", "real", "char"
     };
     std::string lower;
@@ -51,14 +51,24 @@ std::string noSupportFor(const CType *type) {
 const char *builtinFor(const std::string &name) {
     if (name == "fabs") return "abs";
     if (name == "max" || name == "min" || name == "len") return nullptr;
+    // Shalimar's own functions for files have names that C gives to others.
+    if (shalimar::isFiling(name) && name != "remove" && name != "rename") return nullptr;
 
     const int which = shalimar::findBuiltin(name);
     if (which < 0) return nullptr;
     return shalimar::builtin(which).name;
 }
 
-shalimar::ExprPtr sInt(long long value) {
-    return shalimar::ExprPtr(new shalimar::IntLit(static_cast<int32_t>(value)));
+tree::ExprPtr sInt(long long value) {
+    return tree::ExprPtr(new tree::IntLit(static_cast<int32_t>(value)));
+}
+
+bool isSpellable(const std::string &text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c < 32 && c != '\n' && c != '\t') return false;
+    }
+    return true;
 }
 
 bool containsCall(CExpr &node) {
@@ -100,6 +110,7 @@ public:
     explicit NameScan(std::string name) : name_(std::move(name)) {}
 
     void run(CStmt &node) { node.accept(*this); }
+    void look(CExpr &node) { node.accept(*this); }
 
     std::size_t reach() const { return reach_; }
     const std::vector<std::size_t> &uses() const { return uses_; }
@@ -231,9 +242,94 @@ public:
         NameScan::visit(n);
     }
 
+    // main() answers a status through exit().
+    void scanMain(bool isMain) { isMain_ = isMain; }
+    void visit(CReturn &n) override {
+        if (isMain_ && n.value() != nullptr && !isZero(*n.value())) names_.insert("exit");
+        NameScan::visit(n);
+    }
+
+    static bool isZero(CExpr &value) {
+        CIntLit *lit = dynamic_cast<CIntLit *>(&value);
+        return lit != nullptr && lit->value() == 0;
+    }
+
+private:
+    std::set<std::string> names_;
+    bool isMain_ = false;
+};
+
+}
+
+namespace {
+
+// What a loop's body may change: the names it assigns, steps or hands to a function, and whether it calls one
+// of the program's own.
+class WriteScan : public NameScan {
+public:
+    WriteScan() : NameScan(std::string()) {}
+
+    bool writes(const std::string &name) const { return written_.count(name) != 0; }
+    // Given to a function, which can write into an array, and into nothing else.
+    bool hands(const std::string &name) const { return handed_.count(name) != 0; }
+    bool callsOwn() const { return callsOwn_; }
+
+    void visit(CAssign &n) override { note(n.target(), written_); NameScan::visit(n); }
+    void visit(CUnary &n) override {
+        if (n.op() == "++" || n.op() == "--" || n.op() == "&") note(n.operand(), written_);
+        NameScan::visit(n);
+    }
+    void visit(CCall &n) override {
+        CIdent *callee = dynamic_cast<CIdent *>(&n.callee());
+        if (callee == nullptr || builtinFor(callee->name()) == nullptr) {
+            for (std::size_t i = 0; i < n.args().size(); ++i) note(*n.args()[i], handed_);
+            if (callee == nullptr || callee->name() != "printf") callsOwn_ = true;
+        }
+        NameScan::visit(n);
+    }
+
+private:
+    static void note(CExpr &target, std::set<std::string> &into) {
+        CExpr *walk = &target;
+        while (CIndex *index = dynamic_cast<CIndex *>(walk)) walk = &index->base();
+        if (CIdent *name = dynamic_cast<CIdent *>(walk)) into.insert(name->name());
+    }
+
+    std::set<std::string> written_;
+    std::set<std::string> handed_;
+    bool callsOwn_ = false;
+};
+
+// The names an expression reads.
+class ReadScan : public NameScan {
+public:
+    ReadScan() : NameScan(std::string()) {}
+
+    const std::set<std::string> &names() const { return names_; }
+
+    void visit(CIdent &n) override { names_.insert(n.name()); }
+
 private:
     std::set<std::string> names_;
 };
+
+bool isPointerToText(const CType *type) {
+    return type != nullptr && type->kind() == CType::Kind::Pointer && type->base() != nullptr &&
+           type->base()->kind() == CType::Kind::Char;
+}
+
+// Whether every way through a block ends in a return, as Shalimar judges it.
+bool alwaysReturns(tree::Block &body) {
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        if (dynamic_cast<tree::Return *>(body[i].get()) != nullptr) return true;
+        tree::If *branch = dynamic_cast<tree::If *>(body[i].get());
+        if (branch == nullptr || !branch->hasElse() || !alwaysReturns(branch->elseBody())) continue;
+        bool all = true;
+        for (std::size_t k = 0; k < branch->branches().size(); ++k) all = all && alwaysReturns(branch->branches()[k].body);
+        if (all) return true;
+    }
+    return false;
+}
 
 }
 
@@ -264,7 +360,7 @@ void CToS::markBeyond(std::size_t offset, const std::string &reason) {
                         "C2100", reason,
                         "there is no Shalimar form for this - the converted "
                         "program is marked where it stands, and will not run");
-    shalimar::StmtPtr marker(new SBeyondStmt(reason, sourceLinesAt(offset),
+    tree::StmtPtr marker(new SBeyondStmt(reason, sourceLinesAt(offset),
                                              lineOf(offset)));
 
     if (block_ != nullptr) {
@@ -274,7 +370,7 @@ void CToS::markBeyond(std::size_t offset, const std::string &reason) {
     }
 }
 
-const shalimar::Type *CToS::scalarS(const CType &type, bool *lossy) const {
+const tree::Type *CToS::scalarS(const CType &type, bool *lossy) const {
 
     const bool forgive = permissions_.narrowing();
     *lossy = false;
@@ -283,17 +379,19 @@ const shalimar::Type *CToS::scalarS(const CType &type, bool *lossy) const {
             if (!forgive && (type.isUnsigned() || type.isLong() || type.isShort())) {
                 *lossy = true;
             }
-            return shalimar::Type::intType();
+            return tree::Type::intType();
         case CType::Kind::Double:
             if (!forgive && type.isLong()) *lossy = true;
-            return shalimar::Type::realType();
+            return tree::Type::realType();
         case CType::Kind::Float:
-            return shalimar::Type::realType();
+            return tree::Type::realType();
+        case CType::Kind::Enum:
+            return tree::Type::intType();
         case CType::Kind::Char:
             if (!forgive && (type.isUnsigned() || type.isSignedExplicit())) {
                 *lossy = true;
             }
-            return shalimar::Type::charType();
+            return tree::Type::charType();
         default:
             *lossy = true;
             return nullptr;
@@ -305,7 +403,7 @@ std::string CToS::rename(const std::string &name, bool asVariable) {
     // A borrowed name is not available to a variable in the file that borrows it,
     // so a C local named `sqrt` in a file that calls sqrt() has to become
     // something else. Functions are exempt: a program's own wins at the call.
-    const bool taken = isShalimarReserved(candidate) ||
+    const bool taken = isShalimarReserved(candidate) || (!asVariable && candidate == "prec") ||
                        (asVariable && willBorrow_.count(candidate) != 0);
     if (taken) candidate += "_v";
     while (usedNames_.count(candidate) != 0) candidate += "_2";
@@ -338,7 +436,80 @@ bool CToS::isPure(CExpr &node) const {
         if (op == "/" || op == "%") return false;
         return isPure(binary->lhs()) && isPure(binary->rhs());
     }
+    if (dynamic_cast<CIndex *>(&node) != nullptr) {
+        // An element whose indexes are known to be within its array cannot stop the program.
+        std::vector<long long> indexes;
+        CExpr *walk = &node;
+        while (CIndex *index = dynamic_cast<CIndex *>(walk)) {
+            long long at = 0;
+            if (!constantOf(index->index(), &at)) return false;
+            indexes.insert(indexes.begin(), at);
+            walk = &index->base();
+        }
+        CIdent *base = dynamic_cast<CIdent *>(walk);
+        const Info *info = base != nullptr ? lookup(base->name()) : nullptr;
+        if (info == nullptr || info->extents.size() != indexes.size()) return false;
+        for (std::size_t i = 0; i < indexes.size(); ++i) {
+            if (indexes[i] < 0 || indexes[i] >= info->extents[i]) return false;
+        }
+        return true;
+    }
     return false;
+}
+
+// What an expression is worth, where C would work it out as it compiles.
+bool CToS::constantOf(CExpr &node, long long *value) const {
+    if (CIntLit *lit = dynamic_cast<CIntLit *>(&node)) { *value = lit->value(); return true; }
+    if (CCharLit *lit = dynamic_cast<CCharLit *>(&node)) { *value = lit->value(); return true; }
+    if (CIdent *name = dynamic_cast<CIdent *>(&node)) {
+        const Info *info = lookup(name->name());
+        if (info == nullptr || !info->hasValue) return false;
+        *value = info->value;
+        return true;
+    }
+    if (CUnary *unary = dynamic_cast<CUnary *>(&node)) {
+        if ((unary->op() != "-" && unary->op() != "+") || !constantOf(unary->operand(), value)) return false;
+        if (unary->op() == "-") *value = -*value;
+        return true;
+    }
+    if (CBinary *binary = dynamic_cast<CBinary *>(&node)) {
+        long long left = 0;
+        long long right = 0;
+        if (!constantOf(binary->lhs(), &left) || !constantOf(binary->rhs(), &right)) return false;
+        const std::string &op = binary->op();
+        if (op == "+") *value = left + right;
+        else if (op == "-") *value = left - right;
+        else if (op == "*") *value = left * right;
+        else if (op == "/" && right != 0) *value = left / right;
+        else if (op == "%" && right != 0) *value = left % right;
+        else return false;
+        return true;
+    }
+    return false;
+}
+
+bool CToS::isConstant(CExpr &node) const {
+    long long value = 0;
+    if (dynamic_cast<CFloatLit *>(&node) != nullptr || constantOf(node, &value)) return true;
+    if (CIdent *name = dynamic_cast<CIdent *>(&node)) {
+        const Info *info = lookup(name->name());
+        return info != nullptr && info->isConst;
+    }
+    if (CUnary *unary = dynamic_cast<CUnary *>(&node)) return (unary->op() == "-" || unary->op() == "+") && isConstant(unary->operand());
+    if (CBinary *binary = dynamic_cast<CBinary *>(&node)) {
+        const std::string &op = binary->op();
+        return (op == "+" || op == "-" || op == "*" || op == "/") && isConstant(binary->lhs()) && isConstant(binary->rhs());
+    }
+    return false;
+}
+
+// A value where a char, or a number, is wanted: C turns the one into the other by itself, Shalimar when told to.
+tree::ExprPtr CToS::fitted(CExpr &node, bool toChar) {
+    tree::ExprPtr value = expression(node);
+    const bool isChar = isCharValued(node);
+    if (toChar && !isChar) return charWrap(std::move(value));
+    if (!toChar && isChar) return intWrap(std::move(value));
+    return value;
 }
 
 bool CToS::isCharContext(CExpr &other) const {
@@ -347,12 +518,22 @@ bool CToS::isCharContext(CExpr &other) const {
         return info != nullptr && info->isChar && info->rank == 0;
     }
     if (CIndex *index = dynamic_cast<CIndex *>(&other)) {
+        int given = 1;
         CExpr *walk = &index->base();
-        while (CIndex *deeper = dynamic_cast<CIndex *>(walk)) walk = &deeper->base();
+        while (CIndex *deeper = dynamic_cast<CIndex *>(walk)) {
+            walk = &deeper->base();
+            ++given;
+        }
         if (CIdent *base = dynamic_cast<CIdent *>(walk)) {
             const Info *info = lookup(base->name());
-            return info != nullptr && info->isChar;
+            return info != nullptr && info->isChar && info->rank == given;
         }
+    }
+    if (CCall *call = dynamic_cast<CCall *>(&other)) {
+        CIdent *callee = dynamic_cast<CIdent *>(&call->callee());
+        const std::map<std::string, Signature>::const_iterator found =
+            callee != nullptr ? signatures_.find(callee->name()) : signatures_.end();
+        return found != signatures_.end() && found->second.returnsChar;
     }
     return false;
 }
@@ -387,24 +568,36 @@ bool CToS::isArrayValued(CExpr &node) const {
     return false;
 }
 
-shalimar::ExprPtr CToS::charWrap(shalimar::ExprPtr value) {
-    return shalimar::ExprPtr(
-        new shalimar::Convert(std::move(value), shalimar::Type::charType()));
+// char(int('a')) is 'a'.
+tree::ExprPtr CToS::charWrap(tree::ExprPtr value) {
+    if (tree::Convert *code = dynamic_cast<tree::Convert *>(value.get())) {
+        tree::Convert *letter = code->type() == tree::Type::intType() ? dynamic_cast<tree::Convert *>(&code->expr()) : nullptr;
+        if (letter != nullptr && letter->type() == tree::Type::charType()) {
+            if (tree::IntLit *lit = dynamic_cast<tree::IntLit *>(&letter->expr())) value = sInt(lit->value());
+        }
+    }
+    // C keeps the low eight bits of a number too large for a char; where they are a plain character, so does this.
+    if (tree::IntLit *lit = dynamic_cast<tree::IntLit *>(value.get())) {
+        const int code = lit->value() & 255;
+        if (code < 128) value = sInt(code);
+    }
+    return tree::ExprPtr(
+        new tree::Convert(std::move(value), tree::Type::charType()));
 }
 
-shalimar::ExprPtr CToS::intWrap(shalimar::ExprPtr value) {
-    return shalimar::ExprPtr(
-        new shalimar::Convert(std::move(value), shalimar::Type::intType()));
+tree::ExprPtr CToS::intWrap(tree::ExprPtr value) {
+    return tree::ExprPtr(
+        new tree::Convert(std::move(value), tree::Type::intType()));
 }
 
-shalimar::ExprPtr CToS::expression(CExpr &node) {
-    shalimar::ExprPtr saved = std::move(expr_);
+tree::ExprPtr CToS::expression(CExpr &node) {
+    tree::ExprPtr saved = std::move(expr_);
     expr_.reset();
 
     liftable_ = canLift_;
     canLift_ = false;
     node.accept(*this);
-    shalimar::ExprPtr result = std::move(expr_);
+    tree::ExprPtr result = std::move(expr_);
     expr_ = std::move(saved);
     if (result == nullptr) result = sInt(0);
     return result;
@@ -417,37 +610,39 @@ void CToS::visit(CIntLit &node) {
         expr_.reset();
         return;
     }
+    if (node.isUnsigned() && !permissions_.narrowing()) {
+        markBeyond(node.offset(), "an unsigned integer - Shalimar's int has a sign, and a comparison would come out otherwise");
+        expr_.reset();
+        return;
+    }
 
     expr_ = sInt(node.value());
 }
 
 void CToS::visit(CFloatLit &node) {
-    expr_.reset(new shalimar::RealLit(node.value()));
+    expr_.reset(new tree::RealLit(node.value()));
 }
 
 void CToS::visit(CCharLit &node) {
 
-    expr_ = sInt(node.value());
+    // In C a character is its code, and int('a') says which one: a number would hide the letter.
+    const long long code = node.value();
+    expr_ = sInt(code);
+    if ((code >= 32 && code < 127) || code == '\n' || code == '\t') expr_ = intWrap(charWrap(std::move(expr_)));
 }
 
 void CToS::visit(CStringLit &node) {
-    const std::string &text = node.text();
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        if (c == '"' || c == '\n' || c < 32) {
-            markBeyond(node.offset(),
-                       "a string with characters Shalimar cannot spell - it has "
-                       "no escapes");
-            expr_.reset();
-            return;
-        }
+    if (!isSpellable(node.text())) {
+        markBeyond(node.offset(), "a string with a control character - Shalimar has \\n and \\t and no others");
+        expr_.reset();
+        return;
     }
-    expr_.reset(new shalimar::StrLit(text));
+    expr_.reset(new tree::StrLit(node.text()));
 }
 
 void CToS::visit(CIdent &node) {
     const Info *info = lookup(node.name());
-    expr_.reset(new shalimar::Var(info != nullptr ? info->sName : node.name()));
+    expr_.reset(new tree::Var(info != nullptr ? info->sName : node.name()));
 }
 
 void CToS::visit(CUnary &node) {
@@ -460,10 +655,10 @@ void CToS::visit(CUnary &node) {
             return;
         }
         if (CFloatLit *lit = dynamic_cast<CFloatLit *>(&node.operand())) {
-            expr_.reset(new shalimar::RealLit(-lit->value()));
+            expr_.reset(new tree::RealLit(-lit->value()));
             return;
         }
-        expr_.reset(new shalimar::Binary(shalimar::Binary::Op::Subtract,
+        expr_.reset(new tree::Binary(tree::Binary::Op::Subtract,
                                          sInt(0), expression(node.operand())));
         return;
     }
@@ -473,9 +668,9 @@ void CToS::visit(CUnary &node) {
     }
     if (op == "!" && node.prefix()) {
 
-        shalimar::ExprPtr operand = expression(node.operand());
-        if (isCharContext(node.operand())) operand = intWrap(std::move(operand));
-        expr_.reset(new shalimar::Binary(shalimar::Binary::Op::Equal,
+        tree::ExprPtr operand = expression(node.operand());
+        if (isCharValued(node.operand())) operand = intWrap(std::move(operand));
+        expr_.reset(new tree::Binary(tree::Binary::Op::Equal,
                                          std::move(operand), sInt(0)));
         return;
     }
@@ -508,7 +703,7 @@ void CToS::flushLifted() {
     lifted_.clear();
 }
 
-std::string CToS::mintLiftTemp(const shalimar::Type *type) {
+std::string CToS::mintLiftTemp(const tree::Type *type) {
     char temp[24];
     std::snprintf(temp, sizeof temp, "sc_%d", ++tempCount_);
     const std::string name = rename(temp);
@@ -519,65 +714,65 @@ std::string CToS::mintLiftTemp(const shalimar::Type *type) {
 bool CToS::lowerShortCircuit(CBinary &node) {
     const bool isAnd = node.op() == "&&";
 
-    std::vector<shalimar::StmtPtr> outer;
+    std::vector<tree::StmtPtr> outer;
     outer.swap(lifted_);
     canLift_ = true;
-    shalimar::ExprPtr lhs = expression(node.lhs());
-    std::vector<shalimar::StmtPtr> beforeUs;
+    tree::ExprPtr lhs = expression(node.lhs());
+    std::vector<tree::StmtPtr> beforeUs;
     beforeUs.swap(lifted_);
     lifted_.swap(outer);
     for (std::size_t i = 0; i < beforeUs.size(); ++i) {
         lifted_.push_back(std::move(beforeUs[i]));
     }
 
-    const std::string temp = mintLiftTemp(shalimar::Type::intType());
+    const std::string temp = mintLiftTemp(tree::Type::intType());
     const int line = lineOf(node.offset());
 
-    lifted_.push_back(shalimar::StmtPtr(new shalimar::Assign(
-        shalimar::ExprPtr(new shalimar::Var(temp)), sInt(0), line)));
+    lifted_.push_back(tree::StmtPtr(new tree::Assign(
+        tree::ExprPtr(new tree::Var(temp)), sInt(0), line)));
 
-    std::vector<shalimar::StmtPtr> around;
+    std::vector<tree::StmtPtr> around;
     around.swap(lifted_);
     canLift_ = true;
-    shalimar::ExprPtr rhs = expression(node.rhs());
-    shalimar::Block guarded;
+    tree::ExprPtr rhs = expression(node.rhs());
+    tree::Block guarded;
     guarded.swap(lifted_);
     lifted_.swap(around);
 
-    shalimar::Block setTrue;
-    setTrue.push_back(shalimar::StmtPtr(new shalimar::Assign(
-        shalimar::ExprPtr(new shalimar::Var(temp)), sInt(1), line)));
-    std::unique_ptr<shalimar::If> takeRight(new shalimar::If(line));
+    tree::Block setTrue;
+    setTrue.push_back(tree::StmtPtr(new tree::Assign(
+        tree::ExprPtr(new tree::Var(temp)), sInt(1), line)));
+    std::unique_ptr<tree::If> takeRight(new tree::If(line));
     takeRight->addBranch(std::move(rhs), std::move(setTrue));
-    guarded.push_back(shalimar::StmtPtr(takeRight.release()));
+    guarded.push_back(tree::StmtPtr(takeRight.release()));
 
     if (isAnd) {
-        std::unique_ptr<shalimar::If> gate(new shalimar::If(line));
+        std::unique_ptr<tree::If> gate(new tree::If(line));
         gate->addBranch(std::move(lhs), std::move(guarded));
-        lifted_.push_back(shalimar::StmtPtr(gate.release()));
+        lifted_.push_back(tree::StmtPtr(gate.release()));
     } else {
-        shalimar::Block setTrueLeft;
-        setTrueLeft.push_back(shalimar::StmtPtr(new shalimar::Assign(
-            shalimar::ExprPtr(new shalimar::Var(temp)), sInt(1), line)));
-        std::unique_ptr<shalimar::If> left(new shalimar::If(line));
+        tree::Block setTrueLeft;
+        setTrueLeft.push_back(tree::StmtPtr(new tree::Assign(
+            tree::ExprPtr(new tree::Var(temp)), sInt(1), line)));
+        std::unique_ptr<tree::If> left(new tree::If(line));
         left->addBranch(std::move(lhs), std::move(setTrueLeft));
-        lifted_.push_back(shalimar::StmtPtr(left.release()));
+        lifted_.push_back(tree::StmtPtr(left.release()));
 
-        std::unique_ptr<shalimar::If> gate(new shalimar::If(line));
-        gate->addBranch(shalimar::ExprPtr(new shalimar::Binary(
-                            shalimar::Binary::Op::Equal,
-                            shalimar::ExprPtr(new shalimar::Var(temp)),
+        std::unique_ptr<tree::If> gate(new tree::If(line));
+        gate->addBranch(tree::ExprPtr(new tree::Binary(
+                            tree::Binary::Op::Equal,
+                            tree::ExprPtr(new tree::Var(temp)),
                             sInt(0))),
                         std::move(guarded));
-        lifted_.push_back(shalimar::StmtPtr(gate.release()));
+        lifted_.push_back(tree::StmtPtr(gate.release()));
     }
 
-    expr_.reset(new shalimar::Var(temp));
+    expr_.reset(new tree::Var(temp));
     return true;
 }
 
 void CToS::visit(CBinary &node) {
-    using Op = shalimar::Binary::Op;
+    using Op = tree::Binary::Op;
     const std::string &op = node.op();
     const bool liftable = liftable_;
 
@@ -598,7 +793,7 @@ void CToS::visit(CBinary &node) {
             expr_.reset();
             return;
         }
-        expr_.reset(new shalimar::Binary(op == "&&" ? Op::And : Op::Or,
+        expr_.reset(new tree::Binary(op == "&&" ? Op::And : Op::Or,
                                          expression(node.lhs()),
                                          expression(node.rhs())));
         return;
@@ -621,6 +816,12 @@ void CToS::visit(CBinary &node) {
         return;
     }
 
+    if (isArrayValued(node.lhs()) || isArrayValued(node.rhs())) {
+        markBeyond(node.offset(), "'" + op + "' on an array or a text - in C it is about addresses, and Shalimar has none");
+        expr_.reset();
+        return;
+    }
+
     Op mapped;
     if (op == "+") mapped = Op::Add;
     else if (op == "-") mapped = Op::Subtract;
@@ -639,14 +840,14 @@ void CToS::visit(CBinary &node) {
         return;
     }
 
-    shalimar::ExprPtr lhs = expression(node.lhs());
-    shalimar::ExprPtr rhs = expression(node.rhs());
+    tree::ExprPtr lhs = expression(node.lhs());
+    tree::ExprPtr rhs = expression(node.rhs());
 
     const bool comparison = mapped == Op::Equal || mapped == Op::NotEqual ||
                             mapped == Op::Less || mapped == Op::Greater ||
                             mapped == Op::LessEqual || mapped == Op::GreaterEqual;
-    const bool lhsChar = isCharContext(node.lhs());
-    const bool rhsChar = isCharContext(node.rhs());
+    const bool lhsChar = isCharValued(node.lhs());
+    const bool rhsChar = isCharValued(node.rhs());
     if (comparison) {
 
         if (dynamic_cast<CCharLit *>(&node.rhs()) != nullptr && lhsChar) {
@@ -672,7 +873,7 @@ void CToS::visit(CBinary &node) {
         if (rhsChar) rhs = intWrap(std::move(rhs));
     }
 
-    expr_.reset(new shalimar::Binary(mapped, std::move(lhs), std::move(rhs)));
+    expr_.reset(new tree::Binary(mapped, std::move(lhs), std::move(rhs)));
 }
 
 void CToS::visit(CAssign &node) {
@@ -699,7 +900,7 @@ void CToS::visit(CCall &node) {
     const std::string &name = callee->name();
 
     if (name == "fmod" && node.args().size() == 2) {
-        expr_.reset(new shalimar::Binary(shalimar::Binary::Op::Modulus,
+        expr_.reset(new tree::Binary(tree::Binary::Op::Modulus,
                                          expression(*node.args()[0]),
                                          expression(*node.args()[1])));
         return;
@@ -723,18 +924,24 @@ void CToS::visit(CCall &node) {
         return;
     }
 
-    std::unique_ptr<shalimar::Call> call(
-        new shalimar::Call(sName, lineOf(node.offset())));
+    std::unique_ptr<tree::Call> call(
+        new tree::Call(sName, lineOf(node.offset())));
     std::vector<CExprPtr> &args = node.args();
+    const std::map<std::string, Signature>::const_iterator own = signatures_.find(name);
     for (std::size_t i = 0; i < args.size(); ++i) {
-        call->add(expression(*args[i]));
+        const bool isKnown = builtin == nullptr && own != signatures_.end() && i < own->second.takesChar.size();
+        if (isArrayValued(*args[i])) call->add(expression(*args[i]));
+        else call->add(fitted(*args[i], isKnown && own->second.takesChar[i]));
     }
     expr_.reset(call.release());
 }
 
 void CToS::visit(CIndex &node) {
-    expr_.reset(new shalimar::Index(expression(node.base()),
-                                    expression(node.index())));
+    // 2[a] is a[2].
+    const bool isTurned = isArrayValued(node.index()) && !isArrayValued(node.base());
+    CExpr &array = isTurned ? node.index() : node.base();
+    CExpr &index = isTurned ? node.base() : node.index();
+    expr_.reset(new tree::Index(expression(array), fitted(index, false)));
 }
 
 void CToS::visit(CMember &node) {
@@ -746,7 +953,7 @@ void CToS::visit(CMember &node) {
 
 void CToS::visit(CCast &node) {
     bool lossy = false;
-    const shalimar::Type *to = scalarS(node.type(), &lossy);
+    const tree::Type *to = scalarS(node.type(), &lossy);
     if (to == nullptr || lossy) {
         markBeyond(node.offset(),
                    "a cast to " + node.type().describe() +
@@ -754,7 +961,9 @@ void CToS::visit(CCast &node) {
         expr_.reset();
         return;
     }
-    expr_.reset(new shalimar::Convert(expression(node.operand()), to));
+    tree::ExprPtr operand = expression(node.operand());
+    if (to->kind() == tree::Type::Kind::Char) expr_ = charWrap(std::move(operand));
+    else expr_.reset(new tree::Convert(std::move(operand), to));
 }
 
 void CToS::visit(CSizeof &node) {
@@ -774,8 +983,8 @@ void CToS::statement(CStmt &node) {
     node.accept(*this);
 }
 
-void CToS::block(CStmt &node, shalimar::Block *into) {
-    shalimar::Block *saved = block_;
+void CToS::block(CStmt &node, tree::Block *into) {
+    tree::Block *saved = block_;
     block_ = into;
     if (CCompound *compound = dynamic_cast<CCompound *>(&node)) {
         scopes_.push_back(std::map<std::string, Info>());
@@ -795,8 +1004,17 @@ void CToS::visit(CExprStmt &node) {
 
     if (CUnary *unary = dynamic_cast<CUnary *>(&e)) {
         if (unary->op() == "++" || unary->op() == "--") {
-            shalimar::ExprPtr target = expression(unary->operand());
-            block_->push_back(shalimar::StmtPtr(new shalimar::CompoundAssign(
+            if (isArrayValued(unary->operand())) {
+                markBeyond(node.offset(), "'" + unary->op() + "' on a pointer to a text - only the text itself is there in Shalimar");
+                return;
+            }
+            if (isCharContext(unary->operand())) {
+                CIntLit one(1, "1");
+                stepChar(unary->operand(), unary->op() == "++", one, node.offset());
+                return;
+            }
+            tree::ExprPtr target = expression(unary->operand());
+            block_->push_back(tree::StmtPtr(new tree::CompoundAssign(
                 std::move(target), unary->op() == "++", sInt(1),
                 lineOf(node.offset()))));
             return;
@@ -806,30 +1024,28 @@ void CToS::visit(CExprStmt &node) {
     if (CAssign *assign = dynamic_cast<CAssign *>(&e)) {
         const std::string &op = assign->op();
 
+        if (isArrayValued(assign->target())) {
+            markBeyond(node.offset(), "a pointer to a text that is given another - in Shalimar the text itself would change");
+            return;
+        }
         if (op == "=") {
             if (CTernary *ternary = dynamic_cast<CTernary *>(&assign->value())) {
                 const bool charTarget = isCharContext(assign->target());
-                std::unique_ptr<shalimar::If> branch(
-                    new shalimar::If(lineOf(node.offset())));
-                shalimar::ExprPtr thenValue = expression(ternary->thenArm());
-                if (charTarget && !isCharValued(ternary->thenArm())) {
-                    thenValue = charWrap(std::move(thenValue));
-                }
-                shalimar::Block thenBody;
-                thenBody.push_back(shalimar::StmtPtr(new shalimar::Assign(
+                std::unique_ptr<tree::If> branch(
+                    new tree::If(lineOf(node.offset())));
+                tree::ExprPtr thenValue = fitted(ternary->thenArm(), charTarget);
+                tree::Block thenBody;
+                thenBody.push_back(tree::StmtPtr(new tree::Assign(
                     expression(assign->target()), std::move(thenValue),
                     lineOf(node.offset()))));
-                shalimar::ExprPtr elseValue = expression(ternary->elseArm());
-                if (charTarget && !isCharValued(ternary->elseArm())) {
-                    elseValue = charWrap(std::move(elseValue));
-                }
-                shalimar::Block elseBody;
-                elseBody.push_back(shalimar::StmtPtr(new shalimar::Assign(
+                tree::ExprPtr elseValue = fitted(ternary->elseArm(), charTarget);
+                tree::Block elseBody;
+                elseBody.push_back(tree::StmtPtr(new tree::Assign(
                     expression(assign->target()), std::move(elseValue),
                     lineOf(node.offset()))));
                 branch->addBranch(expression(ternary->cond()), std::move(thenBody));
                 branch->setElse(std::move(elseBody));
-                block_->push_back(shalimar::StmtPtr(branch.release()));
+                block_->push_back(tree::StmtPtr(branch.release()));
                 return;
             }
 
@@ -846,13 +1062,13 @@ void CToS::visit(CExprStmt &node) {
                         return;
                     }
 
-                    shalimar::ExprPtr innerTarget = expression(inner->target());
-                    shalimar::ExprPtr innerValue = expression(inner->value());
-                    block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
+                    tree::ExprPtr innerTarget = expression(inner->target());
+                    tree::ExprPtr innerValue = fitted(inner->value(), isCharContext(inner->target()));
+                    block_->push_back(tree::StmtPtr(new tree::Assign(
                         std::move(innerTarget), std::move(innerValue),
                         lineOf(node.offset()))));
-                    block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
-                        expression(assign->target()), expression(inner->target()),
+                    block_->push_back(tree::StmtPtr(new tree::Assign(
+                        expression(assign->target()), fitted(inner->target(), isCharContext(assign->target())),
                         lineOf(node.offset()))));
                     return;
                 }
@@ -861,26 +1077,26 @@ void CToS::visit(CExprStmt &node) {
             const int before = beyondCount_;
 
             canLift_ = true;
-            shalimar::ExprPtr value = expression(assign->value());
-
-            if (isCharContext(assign->target()) && !isCharValued(assign->value())) {
-                value = charWrap(std::move(value));
-            }
-            shalimar::ExprPtr target = expression(assign->target());
+            tree::ExprPtr value = fitted(assign->value(), isCharContext(assign->target()));
+            tree::ExprPtr target = expression(assign->target());
 
             if (beyondCount_ != before) { lifted_.clear(); return; }
             flushLifted();
-            block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
+            block_->push_back(tree::StmtPtr(new tree::Assign(
                 std::move(target), std::move(value), lineOf(node.offset()))));
             return;
         }
 
+        if ((op == "+=" || op == "-=") && isCharContext(assign->target())) {
+            stepChar(assign->target(), op == "+=", assign->value(), node.offset());
+            return;
+        }
         if (op == "+=" || op == "-=") {
             const int before = beyondCount_;
-            shalimar::ExprPtr target = expression(assign->target());
-            shalimar::ExprPtr value = expression(assign->value());
+            tree::ExprPtr target = expression(assign->target());
+            tree::ExprPtr value = fitted(assign->value(), false);
             if (beyondCount_ != before) return;
-            block_->push_back(shalimar::StmtPtr(new shalimar::CompoundAssign(
+            block_->push_back(tree::StmtPtr(new tree::CompoundAssign(
                 std::move(target), op == "+=", std::move(value),
                 lineOf(node.offset()))));
             return;
@@ -895,16 +1111,17 @@ void CToS::visit(CExprStmt &node) {
                            "variable first");
                 return;
             }
-            const shalimar::Binary::Op mapped =
-                op == "*=" ? shalimar::Binary::Op::Multiply
-                           : op == "/=" ? shalimar::Binary::Op::Divide
-                                        : shalimar::Binary::Op::Modulus;
+            const tree::Binary::Op mapped =
+                op == "*=" ? tree::Binary::Op::Multiply
+                           : op == "/=" ? tree::Binary::Op::Divide
+                                        : tree::Binary::Op::Modulus;
             const int before = beyondCount_;
-            shalimar::ExprPtr rhs(new shalimar::Binary(
-                mapped, expression(assign->target()), expression(assign->value())));
-            shalimar::ExprPtr target = expression(assign->target());
+            tree::ExprPtr rhs(new tree::Binary(
+                mapped, fitted(assign->target(), false), fitted(assign->value(), false)));
+            if (isCharContext(assign->target())) rhs = charWrap(std::move(rhs));
+            tree::ExprPtr target = expression(assign->target());
             if (beyondCount_ != before) return;
-            block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
+            block_->push_back(tree::StmtPtr(new tree::Assign(
                 std::move(target), std::move(rhs), lineOf(node.offset()))));
             return;
         }
@@ -917,14 +1134,24 @@ void CToS::visit(CExprStmt &node) {
         CIdent *callee = dynamic_cast<CIdent *>(&call->callee());
         if (callee != nullptr) {
             const std::string &name = callee->name();
+            const bool isCopy = name == "strcpy" || name == "strcat";
+            if (isCopy && knownFunctions_.count(name) == 0 && call->args().size() == 2 && isArrayValued(*call->args()[0]) &&
+                dynamic_cast<CStringLit *>(call->args()[0].get()) == nullptr) {
+                // Shalimar assigns a text whole, and cuts it where C would write past the array.
+                tree::ExprPtr into = expression(*call->args()[0]);
+                tree::ExprPtr from = expression(*call->args()[1]);
+                if (name == "strcpy") block_->push_back(tree::StmtPtr(new tree::Assign(std::move(into), std::move(from), lineOf(node.offset()))));
+                else block_->push_back(tree::StmtPtr(new tree::CompoundAssign(std::move(into), true, std::move(from), lineOf(node.offset()))));
+                return;
+            }
             if (name == "printf" || name == "puts" || name == "putchar") {
                 lowerPrintf(*call);
                 return;
             }
         }
-        shalimar::ExprPtr converted = expression(e);
-        if (dynamic_cast<shalimar::Call *>(converted.get()) != nullptr) {
-            block_->push_back(shalimar::StmtPtr(new shalimar::CallStmt(
+        tree::ExprPtr converted = expression(e);
+        if (dynamic_cast<tree::Call *>(converted.get()) != nullptr) {
+            block_->push_back(tree::StmtPtr(new tree::CallStmt(
                 std::move(converted), lineOf(node.offset()))));
         }
         return;
@@ -932,6 +1159,24 @@ void CToS::visit(CExprStmt &node) {
 
     markBeyond(node.offset(), "an expression statement with no effect Shalimar "
                               "can express");
+}
+
+// c += n: a char has no arithmetic of its own in Shalimar.
+void CToS::stepChar(CExpr &target, bool isAdd, CExpr &by, std::size_t offset) {
+    if (!permissions_.charArithmetic()) {
+        markBeyond(offset, std::string("'") + (isAdd ? "+=" : "-=") + "' on a char - C promotes the char to its code and says nothing; "
+                           "pass --allow-char-arithmetic to write that promotion out as int()");
+        return;
+    }
+    if (containsCall(target)) {
+        markBeyond(offset, "a char element that is stepped, whose index calls a function - index once into a variable first");
+        return;
+    }
+    const int before = beyondCount_;
+    tree::ExprPtr sum(new tree::Binary(isAdd ? tree::Binary::Op::Add : tree::Binary::Op::Subtract, fitted(target, false), fitted(by, false)));
+    tree::ExprPtr into = expression(target);
+    if (beyondCount_ != before) return;
+    block_->push_back(tree::StmtPtr(new tree::Assign(std::move(into), charWrap(std::move(sum)), lineOf(offset))));
 }
 
 void CToS::visit(CDeclStmt &node) {
@@ -948,35 +1193,39 @@ void CToS::visit(CDeclStmt &node) {
         scopes_.back()[declarator.name] = found->second;
         const Info &info = found->second;
 
-        if (declarator.init == nullptr) continue;
-        if (declarator.init->isList()) continue;
-        if (info.rank != 0) continue;
-
-        shalimar::ExprPtr value = expression(*declarator.init->expr());
-        if (info.isChar && !isCharValued(*declarator.init->expr())) {
-            value = charWrap(std::move(value));
+        if (declarator.init == nullptr || info.isGiven) continue;
+        if (info.rank != 0) {
+            tree::ExprPtr whole = listFor(*declarator.init, info, false);
+            if (whole != nullptr) {
+                block_->push_back(tree::StmtPtr(new tree::Assign(
+                    tree::ExprPtr(new tree::Var(info.sName)), std::move(whole), lineOf(declarator.offset))));
+            }
+            continue;
         }
+        if (declarator.init->isList()) continue;
+
+        tree::ExprPtr value = fitted(*declarator.init->expr(), info.isChar);
         // The declarator's position, not the statement's: a CDeclStmt is never given an offset of its own, so `node.offset()` is 0 and every hoisted initialiser would claim to come from line 1.
         // The declarator knows where it was written, and for `int a = f(), b = g();` split over two lines it is also the more exact answer of the two.
-        block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
-            shalimar::ExprPtr(new shalimar::Var(info.sName)), std::move(value),
+        block_->push_back(tree::StmtPtr(new tree::Assign(
+            tree::ExprPtr(new tree::Var(info.sName)), std::move(value),
             lineOf(declarator.offset))));
     }
 }
 
 void CToS::visit(CIf &node) {
 
-    std::unique_ptr<shalimar::If> branch(new shalimar::If(lineOf(node.offset())));
+    std::unique_ptr<tree::If> branch(new tree::If(lineOf(node.offset())));
 
     CIf *walk = &node;
     bool firstCondition = true;
     for (;;) {
 
         canLift_ = firstCondition;
-        shalimar::ExprPtr cond = expression(walk->cond());
+        tree::ExprPtr cond = expression(walk->cond());
         if (firstCondition) flushLifted();
         firstCondition = false;
-        shalimar::Block body;
+        tree::Block body;
         block(walk->thenArm(), &body);
         branch->addBranch(std::move(cond), std::move(body));
 
@@ -986,47 +1235,47 @@ void CToS::visit(CIf &node) {
             walk = chained;
             continue;
         }
-        shalimar::Block elseBody;
+        tree::Block elseBody;
         block(*elseArm, &elseBody);
         branch->setElse(std::move(elseBody));
         break;
     }
-    block_->push_back(shalimar::StmtPtr(branch.release()));
+    block_->push_back(tree::StmtPtr(branch.release()));
 }
 
 void CToS::visit(CWhile &node) {
     canLift_ = true;
-    shalimar::ExprPtr cond = expression(node.cond());
+    tree::ExprPtr cond = expression(node.cond());
 
     if (lifted_.empty()) {
-        shalimar::Block body;
+        tree::Block body;
         ++loopDepth_;
         block(node.body(), &body);
         --loopDepth_;
-        block_->push_back(shalimar::StmtPtr(new shalimar::While(
+        block_->push_back(tree::StmtPtr(new tree::While(
             std::move(cond), std::move(body), lineOf(node.offset()))));
         return;
     }
 
     const int line = lineOf(node.offset());
-    shalimar::Block body;
+    tree::Block body;
     for (std::size_t i = 0; i < lifted_.size(); ++i) {
         body.push_back(std::move(lifted_[i]));
     }
     lifted_.clear();
 
-    shalimar::Block leave;
-    leave.push_back(shalimar::StmtPtr(new shalimar::Break(line)));
-    std::unique_ptr<shalimar::If> test(new shalimar::If(line));
-    test->addBranch(shalimar::ExprPtr(new shalimar::Binary(
-                        shalimar::Binary::Op::Equal, std::move(cond), sInt(0))),
+    tree::Block leave;
+    leave.push_back(tree::StmtPtr(new tree::Break(line)));
+    std::unique_ptr<tree::If> test(new tree::If(line));
+    test->addBranch(tree::ExprPtr(new tree::Binary(
+                        tree::Binary::Op::Equal, std::move(cond), sInt(0))),
                     std::move(leave));
-    body.push_back(shalimar::StmtPtr(test.release()));
+    body.push_back(tree::StmtPtr(test.release()));
 
     ++loopDepth_;
     block(node.body(), &body);
     --loopDepth_;
-    block_->push_back(shalimar::StmtPtr(new shalimar::While(
+    block_->push_back(tree::StmtPtr(new tree::While(
         sInt(1), std::move(body), line)));
 }
 
@@ -1146,12 +1395,12 @@ void CToS::visit(CDoWhile &node) {
         return;
     }
     block(node.body(), block_);
-    shalimar::ExprPtr cond = expression(node.cond());
-    shalimar::Block body;
+    tree::ExprPtr cond = expression(node.cond());
+    tree::Block body;
     ++loopDepth_;
     block(node.body(), &body);
     --loopDepth_;
-    block_->push_back(shalimar::StmtPtr(new shalimar::While(
+    block_->push_back(tree::StmtPtr(new tree::While(
         std::move(cond), std::move(body), lineOf(node.offset()))));
 }
 
@@ -1232,36 +1481,51 @@ bool CToS::lowerCountingFor(CFor &node, std::string *escapedCounter) {
         return false;
     }
 
+    // Shalimar works its bound and step out once, and steps by itself whatever the body does to the counter.
+    WriteScan inside;
+    inside.run(node.body());
+    ReadScan read;
+    read.look(cond->rhs());
+    if (stepAmount != nullptr) read.look(*stepAmount);
+    WriteScan bound;
+    bound.look(cond->rhs());
+    if (inside.writes(name) || bound.callsOwn()) return false;
+    for (std::set<std::string>::const_iterator it = read.names().begin(); it != read.names().end(); ++it) {
+        const Info *used = lookup(*it);
+        const bool isArray = used != nullptr && used->rank > 0;
+        if (inside.writes(*it) || (isArray && inside.hands(*it)) || (isFileScope(*it) && !used->isConst && inside.callsOwn())) return false;
+    }
+
     const Info *info = lookup(name);
     const std::string sName = info != nullptr ? info->sName : name;
 
-    shalimar::ExprPtr start = expression(init->value());
-    shalimar::ExprPtr end = expression(cond->rhs());
+    tree::ExprPtr start = expression(init->value());
+    tree::ExprPtr end = expression(cond->rhs());
     if (relation == "<") {
-        end.reset(new shalimar::Binary(shalimar::Binary::Op::Subtract,
+        end.reset(new tree::Binary(tree::Binary::Op::Subtract,
                                        std::move(end), sInt(1)));
     } else if (relation == ">") {
-        end.reset(new shalimar::Binary(shalimar::Binary::Op::Add,
+        end.reset(new tree::Binary(tree::Binary::Op::Add,
                                        std::move(end), sInt(1)));
     }
 
-    shalimar::ExprPtr step;
+    tree::ExprPtr step;
     if (stepAmount != nullptr) {
         step = expression(*stepAmount);
         if (sign < 0) {
-            step.reset(new shalimar::Binary(shalimar::Binary::Op::Subtract,
+            step.reset(new tree::Binary(tree::Binary::Op::Subtract,
                                             sInt(0), std::move(step)));
         }
     } else if (sign < 0) {
         step = sInt(-1);
     }
 
-    shalimar::Block body;
+    tree::Block body;
     ++loopDepth_;
     block(node.body(), &body);
     --loopDepth_;
 
-    block_->push_back(shalimar::StmtPtr(new shalimar::For(
+    block_->push_back(tree::StmtPtr(new tree::For(
         sName, std::move(start), std::move(end), std::move(step),
         std::move(body), lineOf(node.offset()))));
     return true;
@@ -1287,23 +1551,23 @@ void CToS::visit(CFor &node) {
 
     if (node.init() != nullptr) statement(*node.init());
 
-    shalimar::ExprPtr cond;
+    tree::ExprPtr cond;
     if (node.cond() != nullptr) {
         cond = expression(*node.cond());
     } else {
         cond = sInt(1);
     }
 
-    shalimar::Block body;
+    tree::Block body;
     ++loopDepth_;
     block(node.body(), &body);
     if (node.step() != nullptr) {
-        shalimar::Block *saved = block_;
+        tree::Block *saved = block_;
         block_ = &body;
         CExpr &step = *node.step();
         if (CUnary *bump = dynamic_cast<CUnary *>(&step)) {
             if (bump->op() == "++" || bump->op() == "--") {
-                block_->push_back(shalimar::StmtPtr(new shalimar::CompoundAssign(
+                block_->push_back(tree::StmtPtr(new tree::CompoundAssign(
                     expression(bump->operand()), bump->op() == "++", sInt(1),
                     lineOf(node.offset()))));
             } else {
@@ -1311,11 +1575,11 @@ void CToS::visit(CFor &node) {
             }
         } else if (CAssign *assign = dynamic_cast<CAssign *>(&step)) {
             if (assign->op() == "+=" || assign->op() == "-=") {
-                block_->push_back(shalimar::StmtPtr(new shalimar::CompoundAssign(
+                block_->push_back(tree::StmtPtr(new tree::CompoundAssign(
                     expression(assign->target()), assign->op() == "+=",
                     expression(assign->value()), lineOf(node.offset()))));
             } else if (assign->op() == "=") {
-                block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
+                block_->push_back(tree::StmtPtr(new tree::Assign(
                     expression(assign->target()), expression(assign->value()),
                     lineOf(node.offset()))));
             } else {
@@ -1328,7 +1592,7 @@ void CToS::visit(CFor &node) {
     }
     --loopDepth_;
 
-    block_->push_back(shalimar::StmtPtr(new shalimar::While(
+    block_->push_back(tree::StmtPtr(new tree::While(
         std::move(cond), std::move(body), lineOf(node.offset()))));
 }
 
@@ -1340,16 +1604,16 @@ void CToS::lowerFallingSwitchArms(CSwitch &node, const SwitchTemps &names,
 
     const int count = static_cast<int>(arms.size());
 
-    block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
-        shalimar::ExprPtr(new shalimar::Var(names.entry)), sInt(count), line)));
+    block_->push_back(tree::StmtPtr(new tree::Assign(
+        tree::ExprPtr(new tree::Var(names.entry)), sInt(count), line)));
 
     struct Unmatched {
         const std::string &entry;
         int count;
-        shalimar::ExprPtr operator()() const {
-            return shalimar::ExprPtr(new shalimar::Binary(
-                shalimar::Binary::Op::Equal,
-                shalimar::ExprPtr(new shalimar::Var(entry)), sInt(count)));
+        tree::ExprPtr operator()() const {
+            return tree::ExprPtr(new tree::Binary(
+                tree::Binary::Op::Equal,
+                tree::ExprPtr(new tree::Var(entry)), sInt(count)));
         }
     } unmatched = {names.entry, count};
 
@@ -1361,14 +1625,14 @@ void CToS::lowerFallingSwitchArms(CSwitch &node, const SwitchTemps &names,
             continue;
         }
 
-        shalimar::ExprPtr match;
+        tree::ExprPtr match;
         for (std::size_t v = 0; v < arm.values.size(); ++v) {
-            shalimar::ExprPtr test(new shalimar::Binary(
-                shalimar::Binary::Op::Equal,
-                shalimar::ExprPtr(new shalimar::Var(names.selector)),
+            tree::ExprPtr test(new tree::Binary(
+                tree::Binary::Op::Equal,
+                tree::ExprPtr(new tree::Var(names.selector)),
                 std::move(arm.values[v])));
             if (match == nullptr) match = std::move(test);
-            else match.reset(new shalimar::Binary(shalimar::Binary::Op::Or,
+            else match.reset(new tree::Binary(tree::Binary::Op::Or,
                                                   std::move(match),
                                                   std::move(test)));
         }
@@ -1376,36 +1640,36 @@ void CToS::lowerFallingSwitchArms(CSwitch &node, const SwitchTemps &names,
         if (arm.isDefault) defaultIndex = i;
         if (match == nullptr) continue;
 
-        shalimar::Block set;
-        set.push_back(shalimar::StmtPtr(new shalimar::Assign(
-            shalimar::ExprPtr(new shalimar::Var(names.entry)),
+        tree::Block set;
+        set.push_back(tree::StmtPtr(new tree::Assign(
+            tree::ExprPtr(new tree::Var(names.entry)),
             sInt(static_cast<int>(i)), line)));
-        std::unique_ptr<shalimar::If> pick(new shalimar::If(line));
-        pick->addBranch(shalimar::ExprPtr(new shalimar::Binary(
-                            shalimar::Binary::Op::And, unmatched(),
+        std::unique_ptr<tree::If> pick(new tree::If(line));
+        pick->addBranch(tree::ExprPtr(new tree::Binary(
+                            tree::Binary::Op::And, unmatched(),
                             std::move(match))),
                         std::move(set));
-        block_->push_back(shalimar::StmtPtr(pick.release()));
+        block_->push_back(tree::StmtPtr(pick.release()));
     }
 
     if (defaultIndex < arms.size()) {
-        shalimar::Block set;
-        set.push_back(shalimar::StmtPtr(new shalimar::Assign(
-            shalimar::ExprPtr(new shalimar::Var(names.entry)),
+        tree::Block set;
+        set.push_back(tree::StmtPtr(new tree::Assign(
+            tree::ExprPtr(new tree::Var(names.entry)),
             sInt(static_cast<int>(defaultIndex)), line)));
-        std::unique_ptr<shalimar::If> fallback(new shalimar::If(line));
+        std::unique_ptr<tree::If> fallback(new tree::If(line));
         fallback->addBranch(unmatched(), std::move(set));
-        block_->push_back(shalimar::StmtPtr(fallback.release()));
+        block_->push_back(tree::StmtPtr(fallback.release()));
     }
 
-    block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
-        shalimar::ExprPtr(new shalimar::Var(names.done)), sInt(0), line)));
+    block_->push_back(tree::StmtPtr(new tree::Assign(
+        tree::ExprPtr(new tree::Var(names.done)), sInt(0), line)));
 
     for (std::size_t i = 0; i < arms.size(); ++i) {
         SwitchArm &arm = arms[i];
 
-        shalimar::Block armBody;
-        shalimar::Block *saved = block_;
+        tree::Block armBody;
+        tree::Block *saved = block_;
         block_ = &armBody;
         for (std::size_t k = 0; k < arm.body.size(); ++k) {
 
@@ -1418,27 +1682,27 @@ void CToS::lowerFallingSwitchArms(CSwitch &node, const SwitchTemps &names,
         }
 
         if (terminates[i] && i + 1 < arms.size()) {
-            armBody.push_back(shalimar::StmtPtr(new shalimar::Assign(
-                shalimar::ExprPtr(new shalimar::Var(names.done)), sInt(1),
+            armBody.push_back(tree::StmtPtr(new tree::Assign(
+                tree::ExprPtr(new tree::Var(names.done)), sInt(1),
                 line)));
         }
         block_ = saved;
 
         if (armBody.empty()) continue;
 
-        shalimar::ExprPtr reached(new shalimar::Binary(
-            shalimar::Binary::Op::LessEqual,
-            shalimar::ExprPtr(new shalimar::Var(names.entry)),
+        tree::ExprPtr reached(new tree::Binary(
+            tree::Binary::Op::LessEqual,
+            tree::ExprPtr(new tree::Var(names.entry)),
             sInt(static_cast<int>(i))));
-        shalimar::ExprPtr running(new shalimar::Binary(
-            shalimar::Binary::Op::Equal,
-            shalimar::ExprPtr(new shalimar::Var(names.done)), sInt(0)));
-        std::unique_ptr<shalimar::If> guard(new shalimar::If(line));
-        guard->addBranch(shalimar::ExprPtr(new shalimar::Binary(
-                             shalimar::Binary::Op::And, std::move(reached),
+        tree::ExprPtr running(new tree::Binary(
+            tree::Binary::Op::Equal,
+            tree::ExprPtr(new tree::Var(names.done)), sInt(0)));
+        std::unique_ptr<tree::If> guard(new tree::If(line));
+        guard->addBranch(tree::ExprPtr(new tree::Binary(
+                             tree::Binary::Op::And, std::move(reached),
                              std::move(running))),
                          std::move(armBody));
-        block_->push_back(shalimar::StmtPtr(guard.release()));
+        block_->push_back(tree::StmtPtr(guard.release()));
     }
 
 }
@@ -1460,8 +1724,8 @@ void CToS::lowerSwitch(CSwitch &node) {
     const SwitchTemps names = minted->second;
     const std::string selector = names.selector;
 
-    block_->push_back(shalimar::StmtPtr(new shalimar::Assign(
-        shalimar::ExprPtr(new shalimar::Var(selector)),
+    block_->push_back(tree::StmtPtr(new tree::Assign(
+        tree::ExprPtr(new tree::Var(selector)),
         intWrap(expression(node.cond())), lineOf(node.offset()))));
 
     std::vector<SwitchArm> arms;
@@ -1475,13 +1739,13 @@ void CToS::lowerSwitch(CSwitch &node) {
             if (label->isDefault()) {
                 arm.isDefault = true;
             } else {
-                arm.values.push_back(expression(*label->value()));
+                arm.values.push_back(fitted(*label->value(), false));
             }
 
             CStmt *inner = &label->body();
             while (CCase *grouped = dynamic_cast<CCase *>(inner)) {
                 if (grouped->isDefault()) arm.isDefault = true;
-                else arm.values.push_back(expression(*grouped->value()));
+                else arm.values.push_back(fitted(*grouped->value(), false));
                 inner = &grouped->body();
             }
             arms.push_back(std::move(arm));
@@ -1540,8 +1804,8 @@ void CToS::lowerSwitch(CSwitch &node) {
     const int outerLoopDepth = loopDepth_;
     loopDepth_ = needsWrapper ? 1 : 0;
 
-    shalimar::Block *outerBlock = block_;
-    shalimar::Block wrapped;
+    tree::Block *outerBlock = block_;
+    tree::Block wrapped;
     if (needsWrapper) block_ = &wrapped;
 
     // A case running on into the next is lowered, not refused: the entry index and the done flag reproduce C's rule exactly, so it costs readability and not meaning, and is not asked about (CLAUDE.md, "A falling switch").
@@ -1562,8 +1826,8 @@ void CToS::lowerSwitch(CSwitch &node) {
         return;
     }
 
-    std::unique_ptr<shalimar::If> chain(new shalimar::If(lineOf(node.offset())));
-    shalimar::Block defaultBody;
+    std::unique_ptr<tree::If> chain(new tree::If(lineOf(node.offset())));
+    tree::Block defaultBody;
     bool haveDefault = false;
     bool haveBranch = false;
 
@@ -1577,8 +1841,8 @@ void CToS::lowerSwitch(CSwitch &node) {
             continue;
         }
 
-        shalimar::Block armBody;
-        shalimar::Block *saved = block_;
+        tree::Block armBody;
+        tree::Block *saved = block_;
         block_ = &armBody;
         for (std::size_t k = 0; k < arm.body.size(); ++k) {
 
@@ -1597,14 +1861,14 @@ void CToS::lowerSwitch(CSwitch &node) {
             continue;
         }
 
-        shalimar::ExprPtr cond;
+        tree::ExprPtr cond;
         for (std::size_t v = 0; v < arm.values.size(); ++v) {
-            shalimar::ExprPtr test(new shalimar::Binary(
-                shalimar::Binary::Op::Equal,
-                shalimar::ExprPtr(new shalimar::Var(selector)),
+            tree::ExprPtr test(new tree::Binary(
+                tree::Binary::Op::Equal,
+                tree::ExprPtr(new tree::Var(selector)),
                 std::move(arm.values[v])));
             if (cond == nullptr) cond = std::move(test);
-            else cond.reset(new shalimar::Binary(shalimar::Binary::Op::Or,
+            else cond.reset(new tree::Binary(tree::Binary::Op::Or,
                                                  std::move(cond), std::move(test)));
         }
         chain->addBranch(std::move(cond), std::move(armBody));
@@ -1615,20 +1879,20 @@ void CToS::lowerSwitch(CSwitch &node) {
 
     if (haveDefault) chain->setElse(std::move(defaultBody));
     if (haveBranch) {
-        block_->push_back(shalimar::StmtPtr(chain.release()));
+        block_->push_back(tree::StmtPtr(chain.release()));
     }
     closeSwitchWrapper(node, needsWrapper, outerBlock, wrapped);
 }
 
 void CToS::closeSwitchWrapper(CSwitch &node, bool needsWrapper,
-                              shalimar::Block *outerBlock,
-                              shalimar::Block &wrapped) {
+                              tree::Block *outerBlock,
+                              tree::Block &wrapped) {
     if (!needsWrapper) return;
     const int line = lineOf(node.offset());
     block_ = outerBlock;
-    wrapped.push_back(shalimar::StmtPtr(new shalimar::Break(line)));
-    block_->push_back(shalimar::StmtPtr(
-        new shalimar::While(sInt(1), std::move(wrapped), line)));
+    wrapped.push_back(tree::StmtPtr(new tree::Break(line)));
+    block_->push_back(tree::StmtPtr(
+        new tree::While(sInt(1), std::move(wrapped), line)));
 }
 
 void CToS::visit(CSwitch &node) {
@@ -1645,25 +1909,25 @@ void CToS::visit(CBreak &node) {
         markBeyond(node.offset(), "a break bound to a switch, not a loop");
         return;
     }
-    block_->push_back(shalimar::StmtPtr(
-        new shalimar::Break(lineOf(node.offset()))));
+    block_->push_back(tree::StmtPtr(
+        new tree::Break(lineOf(node.offset()))));
 }
 
 void CToS::visit(CContinue &node) {
-    block_->push_back(shalimar::StmtPtr(
-        new shalimar::Continue(lineOf(node.offset()))));
+    block_->push_back(tree::StmtPtr(
+        new tree::Continue(lineOf(node.offset()))));
 }
 
 bool CToS::lowerTernaryReturn(CTernary &top, std::size_t offset,
-                             shalimar::Block *into) {
+                             tree::Block *into) {
 
     const int before = beyondCount_;
-    std::unique_ptr<shalimar::If> branch(new shalimar::If(lineOf(offset)));
+    std::unique_ptr<tree::If> branch(new tree::If(lineOf(offset)));
 
     CTernary *walk = &top;
     for (;;) {
-        shalimar::ExprPtr cond = expression(walk->cond());
-        shalimar::Block thenBody;
+        tree::ExprPtr cond = expression(walk->cond());
+        tree::Block thenBody;
         if (!returnArm(walk->thenArm(), offset, &thenBody)) return false;
         branch->addBranch(std::move(cond), std::move(thenBody));
 
@@ -1671,31 +1935,38 @@ bool CToS::lowerTernaryReturn(CTernary &top, std::size_t offset,
             walk = chained;
             continue;
         }
-        shalimar::Block elseBody;
+        tree::Block elseBody;
         if (!returnArm(walk->elseArm(), offset, &elseBody)) return false;
         branch->setElse(std::move(elseBody));
         break;
     }
 
     if (beyondCount_ != before) return false;
-    into->push_back(shalimar::StmtPtr(branch.release()));
+    into->push_back(tree::StmtPtr(branch.release()));
     return true;
 }
 
-bool CToS::returnArm(CExpr &value, std::size_t offset, shalimar::Block *into) {
+bool CToS::returnArm(CExpr &value, std::size_t offset, tree::Block *into) {
 
     if (CTernary *nested = dynamic_cast<CTernary *>(&value)) {
         return lowerTernaryReturn(*nested, offset, into);
     }
-    std::unique_ptr<shalimar::Return> ret(new shalimar::Return(lineOf(offset)));
-    ret->add(expression(value));
-    into->push_back(shalimar::StmtPtr(ret.release()));
+    if (currentIsMain_) {
+        program_->borrow("exit", lineOf(offset));
+        std::unique_ptr<tree::Call> leave(new tree::Call("exit", lineOf(offset)));
+        leave->add(fitted(value, false));
+        into->push_back(tree::StmtPtr(new tree::CallStmt(tree::ExprPtr(leave.release()), lineOf(offset))));
+        return true;
+    }
+    std::unique_ptr<tree::Return> ret(new tree::Return(lineOf(offset)));
+    ret->add(fitted(value, currentReturnsChar_));
+    into->push_back(tree::StmtPtr(ret.release()));
     return true;
 }
 
 void CToS::visit(CReturn &node) {
 
-    if (node.value() != nullptr && !currentIsMain_) {
+    if (node.value() != nullptr) {
         if (CTernary *ternary = dynamic_cast<CTernary *>(node.value())) {
             lowerTernaryReturn(*ternary, node.offset(), block_);
             return;
@@ -1703,24 +1974,26 @@ void CToS::visit(CReturn &node) {
     }
 
     const int before = beyondCount_;
-    std::unique_ptr<shalimar::Return> ret(
-        new shalimar::Return(lineOf(node.offset())));
+    std::unique_ptr<tree::Return> ret(
+        new tree::Return(lineOf(node.offset())));
     if (node.value() != nullptr) {
 
         if (currentIsMain_) {
-            CIntLit *lit = dynamic_cast<CIntLit *>(node.value());
-            if (lit == nullptr || lit->value() != 0) {
-                markBeyond(node.offset(),
-                           "main returning a status - not supported");
+            if (!BorrowScan::isZero(*node.value())) {
+                canLift_ = true;
+                tree::ExprPtr status = fitted(*node.value(), false);
+                flushLifted();
+                if (beyondCount_ != before) return;
+                program_->borrow("exit", lineOf(node.offset()));
+                std::unique_ptr<tree::Call> leave(new tree::Call("exit", lineOf(node.offset())));
+                leave->add(std::move(status));
+                block_->push_back(tree::StmtPtr(new tree::CallStmt(tree::ExprPtr(leave.release()), lineOf(node.offset()))));
+                return;
             }
         } else {
             canLift_ = true;
-            shalimar::ExprPtr value = expression(*node.value());
+            tree::ExprPtr value = fitted(*node.value(), currentReturnsChar_);
             flushLifted();
-
-            if (currentReturnsChar_ && !isCharValued(*node.value())) {
-                value = charWrap(std::move(value));
-            }
             ret->add(std::move(value));
         }
     }
@@ -1728,7 +2001,7 @@ void CToS::visit(CReturn &node) {
 
         return;
     }
-    block_->push_back(shalimar::StmtPtr(ret.release()));
+    block_->push_back(tree::StmtPtr(ret.release()));
 }
 
 void CToS::visit(CGoto &node) {
@@ -1757,12 +2030,12 @@ void CToS::lowerPrintf(CCall &call) {
         }
         CCharLit *lit = dynamic_cast<CCharLit *>(call.args()[0].get());
         if (lit != nullptr && lit->value() == '\n') {
-            block_->push_back(shalimar::StmtPtr(new shalimar::Print(true, line)));
+            block_->push_back(tree::StmtPtr(new tree::Print(true, line)));
             return;
         }
-        std::unique_ptr<shalimar::Print> print(new shalimar::Print(false, line));
-        print->add(charWrap(expression(*call.args()[0])));
-        block_->push_back(shalimar::StmtPtr(print.release()));
+        std::unique_ptr<tree::Print> print(new tree::Print(false, line));
+        print->add(fitted(*call.args()[0], true));
+        block_->push_back(tree::StmtPtr(print.release()));
         return;
     }
 
@@ -1771,9 +2044,9 @@ void CToS::lowerPrintf(CCall &call) {
             markBeyond(call.offset(), "puts without its one argument");
             return;
         }
-        std::unique_ptr<shalimar::Print> print(new shalimar::Print(true, line));
+        std::unique_ptr<tree::Print> print(new tree::Print(true, line));
         print->add(expression(*call.args()[0]));
-        block_->push_back(shalimar::StmtPtr(print.release()));
+        block_->push_back(tree::StmtPtr(print.release()));
         return;
     }
 
@@ -1788,108 +2061,77 @@ void CToS::lowerPrintf(CCall &call) {
         return;
     }
 
-    const std::string &text = format->text();
-    std::size_t nextArg = 1;
+    // A line is cut at its holes. '?' writes a space after every item, so a space beside a hole is that space, and
+    // what stands with no space between is one item: texts and chars are joined, and a number cannot be.
+    struct Piece {
+        enum Kind { Literal, Text, Letter, Number };
 
-    shalimar::Block prints;
-    std::vector<shalimar::Param> params;
-    std::vector<shalimar::ExprPtr> callArgs;
-    shalimar::Block *outerBlock = block_;
-    block_ = &prints;
-    std::unique_ptr<shalimar::Print> print(new shalimar::Print(false, line));
-    bool printHasItems = false;
-    // Whether the space `?` writes after an item is paid for by a space in the format - without this, "max %d min %d" reads as text running straight on from a hole.
-    bool spaceTaken = false;
-    // Once per printf, not once per character that runs on.
-    bool spacingSaid = false;
+        Kind kind = Literal;
+        std::string literal;
+        std::string parameter;
+        int precision = -1;
+        bool isApart = false;   // a space stands before it
+    };
+    std::vector<std::vector<Piece>> lines(1);
+    std::vector<bool> isEnded;
+    std::vector<tree::Param> params;
+    std::vector<tree::ExprPtr> callArgs;
     std::string pending;
+    bool isApart = false;
 
-    struct Flush {
-        void operator()(std::unique_ptr<shalimar::Print> &print,
-                        std::string &pending, bool &printHasItems) const {
-            if (pending.empty()) return;
-            print->add(shalimar::ExprPtr(new shalimar::StrLit(pending)));
-            pending.clear();
-            printHasItems = true;
+    const auto takeLiteral = [&]() {
+        std::vector<Piece> &here = lines.back();
+        if (!here.empty() && !pending.empty() && pending[0] == ' ') {
+            pending.erase(0, 1);
+            isApart = true;
         }
-    } flush;
+        const bool endsApart = !pending.empty() && pending[pending.size() - 1] == ' ';
+        if (endsApart) pending.erase(pending.size() - 1);
+        if (!pending.empty() || (endsApart && here.empty())) {
+            Piece piece;
+            piece.literal = pending;
+            piece.isApart = isApart;
+            here.push_back(piece);
+            isApart = false;
+        }
+        if (endsApart) isApart = true;
+        pending.clear();
+    };
 
+    const std::string &text = format->text();
+    if (!isSpellable(text)) {
+        markBeyond(call.offset(), "a format with a control character - Shalimar has \\n and \\t and no others");
+        return;
+    }
+    std::size_t nextArg = 1;
     for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (c == '\n') {
-            flush(print, pending, printHasItems);
-
-            std::unique_ptr<shalimar::Print> done(new shalimar::Print(true, line));
-            std::vector<shalimar::ExprPtr> &items = print->items();
-            for (std::size_t k = 0; k < items.size(); ++k) {
-                done->add(std::move(items[k]));
-            }
-            block_->push_back(shalimar::StmtPtr(done.release()));
-            print.reset(new shalimar::Print(false, line));
-            printHasItems = false;
-            spaceTaken = false;
+        if (text[i] == '\n') {
+            takeLiteral();
+            isEnded.push_back(true);
+            lines.push_back(std::vector<Piece>());
+            isApart = false;
             continue;
         }
-        if (c != '%') {
-            if (static_cast<unsigned char>(c) < 32 || c == '"') {
-
-                block_ = outerBlock;
-                markBeyond(call.offset(),
-                           "a format character Shalimar cannot spell");
-                return;
-            }
-
-            if (c == ' ' && pending.empty() && printHasItems && !spaceTaken) {
-                spaceTaken = true;
-                continue;
-            }
-
-            // **`?` prints every item followed by a single space**, with no directive to suppress it and nothing to build text with, so `"value %d."` has no exact spelling (README, "`?` writes a space").
-            // It converts anyway, and says so: refusing it stops a conversion over one space, and a program that prints a space too many is still the program.
-            // What must not happen is the difference going unsaid, which is what happened before either.
-            if (pending.empty() && printHasItems && !spaceTaken && !spacingSaid) {
-                spacingSaid = true;
-                diagnostics_.report(Severity::Warning, source_,
-                                    source_.locate(call.offset()), "C2010",
-                                    "text runs straight on from a value here, "
-                                    "and '?' writes a space after every item",
-                                    "the C wrote no space there and this "
-                                    "writes one - 'value 5.' becomes "
-                                    "'value 5 .'; nothing in Shalimar can "
-                                    "print two items with nothing between");
-            }
-
-            pending += c;
+        if (text[i] != '%') {
+            pending += text[i];
             continue;
         }
 
+        // '%.5f' is 'prec(5)': a fixed number of decimal places in both. A width or a flag has no form here.
         ++i;
-        if (i >= text.size()) {
-            block_ = outerBlock;
-            markBeyond(call.offset(), "a format ending in '%'");
-            return;
-        }
-
-        // **`%.5f` is `prec(5)`, and exactly that**: C's precision for an 'f' and Shalimar's `prec` are both a fixed number of decimal places, so this carries across without a difference to measure.
-        // Only the precision: a width or a flag (`%8.2f`, `%-5d`) has no expression here and is still refused.
         int precision = 6;
-        bool precisionGiven = false;
+        bool isPrecise = false;
         if (i < text.size() && text[i] == '.') {
             ++i;
-            precisionGiven = true;
+            isPrecise = true;
             precision = 0;
             while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])) != 0) {
                 if (precision <= kPrecisionLimit) precision = precision * 10 + (text[i] - '0');
                 ++i;
             }
         }
-
-        while (permissions_.narrowing() && i < text.size() &&
-               (text[i] == 'l' || text[i] == 'h' || text[i] == 'L')) {
-            ++i;
-        }
+        while (permissions_.narrowing() && i < text.size() && (text[i] == 'l' || text[i] == 'h' || text[i] == 'L')) ++i;
         if (i >= text.size()) {
-            block_ = outerBlock;
             markBeyond(call.offset(), "a format ending in '%'");
             return;
         }
@@ -1899,125 +2141,107 @@ void CToS::lowerPrintf(CCall &call) {
             continue;
         }
         if (nextArg >= args.size()) {
-            block_ = outerBlock;
             markBeyond(call.offset(), "more format holes than arguments");
             return;
         }
-
-        if (!pending.empty() && pending[pending.size() - 1] == ' ') {
-            pending.erase(pending.size() - 1);
+        if (spec == 'f' && precision > kPrecisionLimit) {
+            markBeyond(call.offset(), "a precision past 17 places, which is further than a double carries and further than 'prec' is asked to go");
+            return;
         }
-        flush(print, pending, printHasItems);
-        shalimar::ExprPtr item = expression(*args[nextArg]);
+        if (spec != 'f' && isPrecise) {
+            markBeyond(call.offset(), std::string("a precision on '%") + spec + "' - only '%.Nf' carries, being the fixed places 'prec' also means");
+            return;
+        }
 
+        CExpr &argument = *args[nextArg++];
+        Piece piece;
+        tree::Param param;
+        param.byReference = false;
+        param.name = "a" + std::to_string(params.size() + 1);
+        piece.parameter = param.name;
         if (spec == 'f') {
-            if (precision > kPrecisionLimit) {
-                block_ = outerBlock;
-                markBeyond(call.offset(),
-                           "a precision past 17 places, which is further than a "
-                           "double carries and further than 'prec' is asked to go");
-                return;
-            }
-
-            print->add(shalimar::ExprPtr(new shalimar::Precision(sInt(precision))));
-            print->add(std::move(item));
-        } else if (precisionGiven) {
-            // On anything but an 'f' a precision means something else
-            // entirely - `%.3d` is zero-padding, `%.3s` is a truncation - and
-            // neither has a print-list directive to carry it.
-            block_ = outerBlock;
-            markBeyond(call.offset(),
-                       std::string("a precision on '%") + spec + "' - only '%.Nf' "
-                       "carries, being the fixed places 'prec' also means");
-            return;
-
-        } else if (spec == 'd' || spec == 'i' || spec == 's' ||
-                   (spec == 'u' && permissions_.narrowing())) {
-
-            if ((spec == 'd' || spec == 'i') && isCharContext(*args[nextArg])) {
-                item = intWrap(std::move(item));
-            }
-            print->add(std::move(item));
+            piece.kind = Piece::Number;
+            piece.precision = precision;
+            param.type = tree::Type::realType();
+        } else if (spec == 'd' || spec == 'i' || (spec == 'u' && permissions_.narrowing())) {
+            piece.kind = Piece::Number;
+            param.type = tree::Type::intType();
         } else if (spec == 'c') {
-            print->add(charWrap(std::move(item)));
+            piece.kind = Piece::Letter;
+            param.type = tree::Type::charType();
+        } else if (spec == 's') {
+            piece.kind = Piece::Text;
+            param.type = tree::Type::arrayOf(tree::Type::charType());
         } else {
-            block_ = outerBlock;
-
-            markBeyond(call.offset(),
-                       std::string("the '%") + spec + "' format - only "
-                       "%d %i %f %.Nf %s %c carry, and '?' writes a real in "
-                       "fixed notation");
+            markBeyond(call.offset(), std::string("the '%") + spec + "' format - only %d %i %f %.Nf %s %c carry, and '?' writes a real in fixed notation");
             return;
         }
+        callArgs.push_back(spec == 's' ? expression(argument) : fitted(argument, spec == 'c'));
+        params.push_back(param);
 
-        {
-            std::vector<shalimar::ExprPtr> &written = print->items();
-            shalimar::ExprPtr value = std::move(written.back());
-
-            shalimar::Param param;
-            char pname[16];
-            std::snprintf(pname, sizeof pname, "a%d",
-                          static_cast<int>(params.size()) + 1);
-            param.name = pname;
-            param.byReference = false;
-            if (spec == 'f' || spec == 'g' || spec == 'e') {
-                param.type = shalimar::Type::realType();
-            } else if (spec == 'c') {
-                param.type = shalimar::Type::charType();
-            } else if (spec == 's') {
-
-                param.type = shalimar::Type::arrayOf(shalimar::Type::charType());
-            } else {
-                param.type = shalimar::Type::intType();
-            }
-
-            written.back().reset(new shalimar::Var(param.name));
-            params.push_back(param);
-            callArgs.push_back(std::move(value));
-        }
-
-        ++nextArg;
-        printHasItems = true;
-        spaceTaken = false;
+        const bool isFirst = lines.back().empty() && pending.empty();
+        takeLiteral();
+        piece.isApart = isApart && !isFirst;
+        isApart = false;
+        lines.back().push_back(piece);
     }
-
     if (nextArg < args.size()) {
-        block_ = outerBlock;
-        markBeyond(call.offset(),
-                   "printf with more arguments than the format has holes - C "
-                   "evaluates the extras; give each one a hole, or drop it");
+        markBeyond(call.offset(), "printf with more arguments than the format has holes - C evaluates the extras; give each one a hole, or drop it");
         return;
     }
+    takeLiteral();
+    isEnded.push_back(false);
 
-    flush(print, pending, printHasItems);
-    if (printHasItems) {
-
-        block_->push_back(shalimar::StmtPtr(print.release()));
+    bool isSpaced = false;
+    tree::Block prints;
+    for (std::size_t at = 0; at < lines.size(); ++at) {
+        const std::vector<Piece> &pieces = lines[at];
+        if (pieces.empty() && !isEnded[at]) continue;
+        std::unique_ptr<tree::Print> print(new tree::Print(isEnded[at], line));
+        for (std::size_t i = 0; i < pieces.size();) {
+            const Piece &first = pieces[i];
+            isSpaced = isSpaced || (i > 0 && !first.isApart);
+            if (first.kind == Piece::Number) {
+                if (first.precision >= 0) print->add(tree::ExprPtr(new tree::Precision(sInt(first.precision))));
+                print->add(tree::ExprPtr(new tree::Var(first.parameter)));
+                ++i;
+                continue;
+            }
+            const auto itemOf = [](const Piece &piece) {
+                return tree::ExprPtr(piece.kind == Piece::Literal ? static_cast<tree::Expr *>(new tree::StrLit(piece.literal))
+                                                                  : new tree::Var(piece.parameter));
+            };
+            tree::ExprPtr joined = itemOf(first);
+            std::size_t next = i + 1;
+            const auto goesOn = [&](std::size_t k) { return k < pieces.size() && !pieces[k].isApart && pieces[k].kind != Piece::Number; };
+            // Two chars do not add up to a text, and a text before them does.
+            if (first.kind == Piece::Letter && goesOn(next) && pieces[next].kind == Piece::Letter)
+                joined.reset(new tree::Binary(tree::Binary::Op::Add, tree::ExprPtr(new tree::StrLit("")), std::move(joined)));
+            for (; goesOn(next); ++next) joined.reset(new tree::Binary(tree::Binary::Op::Add, std::move(joined), itemOf(pieces[next])));
+            print->add(std::move(joined));
+            i = next;
+        }
+        prints.push_back(tree::StmtPtr(print.release()));
     }
-
-    block_ = outerBlock;
+    if (isSpaced) {
+        diagnostics_.report(Severity::Warning, source_, source_.locate(call.offset()), "C2010",
+                            "a number stands here with no space beside it, and '?' writes a space after every item",
+                            "the C wrote no space there and this writes one - 'value 5.' becomes 'value 5 .'");
+    }
 
     if (params.empty()) {
-
-        for (std::size_t i = 0; i < prints.size(); ++i) {
-            block_->push_back(std::move(prints[i]));
-        }
+        for (std::size_t i = 0; i < prints.size(); ++i) block_->push_back(std::move(prints[i]));
         return;
     }
-
     const std::string fn = printFunction(text, params, std::move(prints), line);
-
-    std::unique_ptr<shalimar::Call> made(new shalimar::Call(fn, line));
-    for (std::size_t i = 0; i < callArgs.size(); ++i) {
-        made->add(std::move(callArgs[i]));
-    }
-    block_->push_back(shalimar::StmtPtr(
-        new shalimar::CallStmt(shalimar::ExprPtr(made.release()), line)));
+    std::unique_ptr<tree::Call> made(new tree::Call(fn, line));
+    for (std::size_t i = 0; i < callArgs.size(); ++i) made->add(std::move(callArgs[i]));
+    block_->push_back(tree::StmtPtr(new tree::CallStmt(tree::ExprPtr(made.release()), line)));
 }
 
 std::string CToS::printFunction(const std::string &format,
-                                const std::vector<shalimar::Param> &params,
-                                shalimar::Block body, int line) {
+                                const std::vector<tree::Param> &params,
+                                tree::Block body, int line) {
     std::string key = format;
     for (std::size_t i = 0; i < params.size(); ++i) {
         key += '\x01';
@@ -2031,155 +2255,271 @@ std::string CToS::printFunction(const std::string &format,
     std::snprintf(stem, sizeof stem, "print_%d", ++printCount_);
     const std::string name = rename(stem);
 
-    shalimar::Prototype proto(name, line);
+    tree::Prototype proto(name, line);
     proto.inputs = params;
 
-    body.push_back(shalimar::StmtPtr(new shalimar::Return(line)));
-    program_->add(std::unique_ptr<shalimar::Function>(
-        new shalimar::Function(std::move(proto), std::move(body))));
+    body.push_back(tree::StmtPtr(new tree::Return(line)));
+    program_->add(std::unique_ptr<tree::Function>(
+        new tree::Function(std::move(proto), std::move(body))));
 
     printFunctions_[key] = name;
     return name;
 }
 
-void CToS::declareLocal(CDeclaration &decl, bool atTop) {
+// The values of an enumeration are constants of int.
+void CToS::declareEnum(const CType &type, std::size_t offset) {
+    long long next = 0;
+    for (std::size_t i = 0; i < type.enumerators().size(); ++i) {
+        const CType::Enumerator &each = type.enumerators()[i];
+        if (each.value != nullptr && !constantOf(static_cast<CExpr &>(*each.value), &next)) {
+            markBeyond(offset, "'" + each.name + "' - an enumerator whose value cannot be worked out here");
+            continue;
+        }
+        Info info;
+        info.sName = rename(each.name);
+        info.type = tree::Type::intType();
+        info.isConst = info.hasValue = info.isGiven = true;
+        info.value = next;
+        scopes_.back()[each.name] = info;
+        std::unique_ptr<tree::Declare> made(new tree::Declare(tree::Type::intType(), info.sName, sInt(next), lineOf(offset)));
+        made->setConst();
+        block_->push_back(tree::StmtPtr(made.release()));
+        ++next;
+    }
+}
+
+namespace {
+
+bool isTextLiteral(CInit &init) { return !init.isList() && dynamic_cast<CStringLit *>(init.expr()) != nullptr; }
+
+std::size_t textSize(CInit &init) { return static_cast<CStringLit *>(init.expr())->text().size(); }
+
+// The longest text of a list, or -1 when the list is not all texts.
+long long widestText(CInit &init) {
+    long long widest = -1;
+    if (isTextLiteral(init)) return static_cast<long long>(textSize(init));
+    if (!init.isList()) return -1;
+    for (std::size_t i = 0; i < init.items().size(); ++i) {
+        const long long here = widestText(init.items()[i]);
+        if (here < 0) return -1;
+        if (here > widest) widest = here;
+    }
+    return widest;
+}
+
+}
+
+// A list as Shalimar takes one. C fills what is left out with zeros, and lets a table be written as one run of
+// numbers; Shalimar wants every row whole, a comma standing for each value left out. Null where there is no form.
+tree::ExprPtr CToS::listFor(CInit &init, const Info &info, bool mayLeaveOut) {
+    if (isTextLiteral(init)) return expression(*init.expr());
+    if (!init.isList()) {
+        markBeyond(init.expr()->offset(), "an array initialised from an expression");
+        return nullptr;
+    }
+    struct Builder {
+        CToS &self;
+        const Info &info;
+        bool isZero;
+
+        tree::ExprPtr scalar(CInit &item) {
+            CInit *value = &item;
+            while (value->isList() && !value->items().empty()) value = &value->items()[0];
+            if (value->isList()) return tree::ExprPtr(new tree::Blank());
+            long long known = 1;
+            CFloatLit *real = dynamic_cast<CFloatLit *>(value->expr());
+            const bool isNothing = real != nullptr ? real->value() == 0.0 : self.constantOf(*value->expr(), &known) && known == 0;
+            if (!isNothing) isZero = false;
+            return self.fitted(*value->expr(), info.isChar);
+        }
+
+        tree::ExprPtr rows(std::vector<CInit> &items, std::size_t &next, std::size_t axis) {
+            std::unique_ptr<tree::ArrayLit> list(new tree::ArrayLit());
+            const bool isLast = axis + 1 == info.extents.size();
+            for (long long i = 0; i < info.extents[axis]; ++i) {
+                if (next >= items.size()) {
+                    if (info.extents.size() == 1) break;
+                    if (isLast && info.extents[axis] == 1) list->add(sInt(0));
+                    else list->add(tree::ExprPtr(new tree::Blank()));
+                    continue;
+                }
+                CInit &item = items[next];
+                if (isLast) {
+                    ++next;
+                    list->add(scalar(item));
+                } else if (isTextLiteral(item)) {
+                    ++next;
+                    isZero = false;
+                    list->add(self.expression(*item.expr()));
+                } else if (item.isList()) {
+                    ++next;
+                    std::size_t inner = 0;
+                    list->add(rows(item.items(), inner, axis + 1));
+                } else {
+                    list->add(rows(items, next, axis + 1));
+                }
+            }
+            return tree::ExprPtr(list.release());
+        }
+    } builder{*this, info, true};
+    // char s[] = {"text"} is the text.
+    if (info.extents.size() == 1 && init.items().size() == 1 && isTextLiteral(init.items()[0])) return expression(*init.items()[0].expr());
+    std::size_t next = 0;
+    tree::ExprPtr list = builder.rows(init.items(), next, 0);
+    return builder.isZero && mayLeaveOut ? nullptr : std::move(list);
+}
+
+void CToS::declareLocal(CDeclaration &decl, Place place) {
+
+    if (decl.bareType() != nullptr && decl.bareType()->kind() == CType::Kind::Enum) declareEnum(*decl.bareType(), declOffset(decl));
 
     std::vector<CDeclaration::Declarator> &declarators = decl.declarators();
     for (std::size_t i = 0; i < declarators.size(); ++i) {
         CDeclaration::Declarator &declarator = declarators[i];
         CType *type = declarator.type.get();
+        CInit *init = declarator.init.get();
+        const std::string quoted = "'" + declarator.name + "'";
 
-        int rank = 0;
+        Info info;
         CType *walk = type;
-        std::vector<CNode *> extents;
+        std::vector<CNode *> bounds;
         while (walk != nullptr && walk->kind() == CType::Kind::Array) {
-            ++rank;
-            extents.push_back(walk->length());
+            bounds.push_back(walk->length());
             walk = walk->base();
+        }
+        info.rank = static_cast<int>(bounds.size());
+        if (i == 0 && walk != nullptr && walk->kind() == CType::Kind::Enum && walk->hasMemberList()) declareEnum(*walk, declarator.offset);
+
+        // A pointer that only ever names a text written out here is that text; a list of them, a table.
+        const long long widest = init != nullptr && isPointerToText(walk) ? widestText(*init) : -1;
+        const bool isPointer = widest >= 0 && info.rank <= 1;
+        if (isPointer) {
+            walk = walk->base();
+            ++info.rank;
         }
 
         if (walk == nullptr ||
-            (walk->kind() != CType::Kind::Int && walk->kind() != CType::Kind::Char &&
+            (walk->kind() != CType::Kind::Int && walk->kind() != CType::Kind::Char && walk->kind() != CType::Kind::Enum &&
              walk->kind() != CType::Kind::Float && walk->kind() != CType::Kind::Double)) {
-            markBeyond(declarator.offset,
-                       "'" + declarator.name + "' - " + noSupportFor(type));
+            markBeyond(declarator.offset, quoted + " - " + noSupportFor(type));
             continue;
         }
         bool lossy = false;
-        const shalimar::Type *scalar = scalarS(*walk, &lossy);
+        const tree::Type *scalar = scalarS(*walk, &lossy);
         if (scalar == nullptr || lossy) {
-            markBeyond(declarator.offset,
-                       "'" + declarator.name + "' - " + noSupportFor(walk));
+            markBeyond(declarator.offset, quoted + " - " + noSupportFor(walk));
             continue;
         }
-        if (scalar->kind() == shalimar::Type::Kind::Char && rank > 1) {
-            markBeyond(declarator.offset,
-                       "'" + declarator.name + "': char arrays above rank one - "
-                       "Shalimar strings are 1-D");
-            continue;
-        }
-
-        Info info;
-        info.sName = rename(declarator.name);
-        info.rank = rank;
-        info.isChar = scalar->kind() == shalimar::Type::Kind::Char;
+        info.isChar = scalar->kind() == tree::Type::Kind::Char;
         info.type = scalar;
-        if (atTop) {
 
-            hoisted_[declarator.offset] = info;
-        } else {
-            scopes_.back()[declarator.name] = info;
+        bool isBounded = true;
+        for (std::size_t k = 0; k < bounds.size(); ++k) {
+            long long size = 0;
+            if (bounds[k] != nullptr && !constantOf(static_cast<CExpr &>(*bounds[k]), &size)) isBounded = false;
+            info.extents.push_back(size);
         }
-
-        std::unique_ptr<shalimar::Declare> made(new shalimar::Declare(
-            scalar, info.sName, nullptr, lineOf(declarator.offset)));
-        bool extentsOk = true;
-        for (std::size_t k = 0; k < extents.size(); ++k) {
-            if (extents[k] == nullptr) {
-                markBeyond(declarator.offset,
-                           "'" + declarator.name + "': an array without a bound");
-                extentsOk = false;
-                break;
+        if (isPointer) info.extents.push_back(widest + 1);
+        if (isBounded && !info.extents.empty() && info.extents[0] == 0) {
+            if (init == nullptr) {
+                markBeyond(declarator.offset, quoted + ": an array without a bound");
+                continue;
             }
-            made->addExtent(expression(static_cast<CExpr &>(*extents[k])));
+            info.extents[0] = countOf(*init, info.extents, info.isChar);
         }
-        if (!extentsOk) continue;
+        // A text may fill its array in C, which leaves the end mark out. Shalimar keeps room for one.
+        const long long longest = init != nullptr && info.isChar && !info.extents.empty() ? longestText(*init) : -1;
+        if (isBounded && longest >= 0 && longest >= info.extents.back()) info.extents.back() = longest + 1;
 
-        if (declarator.init != nullptr) {
-            if (declarator.init->isList()) {
-                std::unique_ptr<shalimar::ArrayLit> literal(new shalimar::ArrayLit());
-                struct Lift {
-                    CToS *self;
-                    shalimar::ExprPtr run(CInit &init) {
-                        if (!init.isList()) {
-                            return self->expression(*init.expr());
-                        }
-                        std::unique_ptr<shalimar::ArrayLit> inner(
-                            new shalimar::ArrayLit());
-                        std::vector<CInit> &items = init.items();
-                        for (std::size_t k = 0; k < items.size(); ++k) {
-                            inner->add(run(items[k]));
-                        }
-                        return shalimar::ExprPtr(inner.release());
-                    }
-                } lift{this};
-                std::vector<CInit> &items = declarator.init->items();
-                for (std::size_t k = 0; k < items.size(); ++k) {
-                    literal->add(lift.run(items[k]));
-                }
-                made->initial() = shalimar::ExprPtr(literal.release());
-            } else if (rank > 0) {
-
-                if (CStringLit *stringInit =
-                        dynamic_cast<CStringLit *>(declarator.init->expr())) {
-                    made->initial() =
-                        shalimar::ExprPtr(new shalimar::StrLit(stringInit->text()));
-                } else {
-                    markBeyond(declarator.offset,
-                               "'" + declarator.name +
-                               "': an array initialised from an expression");
-                }
-            } else if (!atTop) {
-
-                shalimar::ExprPtr value = expression(*declarator.init->expr());
-                if (info.isChar && !isCharValued(*declarator.init->expr())) {
-                    value = charWrap(std::move(value));
-                }
-                made->initial() = std::move(value);
-            }
-
+        const bool isConst = walk->isConst() && info.rank == 0 && init != nullptr && !init->isList() && isConstant(*init->expr());
+        if (isConst) {
+            info.isConst = true;
+            info.hasValue = scalar->kind() != tree::Type::Kind::Real && constantOf(*init->expr(), &info.value);
         }
+        const bool isWorkedOut = init == nullptr || isConst || (info.rank > 0 ? isConstantList(*init) : place != Place::Top);
+        info.isGiven = isConst || place != Place::Top || (info.rank > 0 && isWorkedOut && blockDepth_ <= 1);
+        info.sName = rename(declarator.name);
+        if (place == Place::Static) lastingNames_.insert(info.sName);
+        if (place == Place::File) scopes_.back()[declarator.name] = info;
+        else hoisted_[declarator.offset] = info;
 
-        block_->push_back(shalimar::StmtPtr(made.release()));
+        std::unique_ptr<tree::Declare> made(new tree::Declare(scalar, info.sName, nullptr, lineOf(declarator.offset)));
+        if (isConst) made->setConst();
+        for (std::size_t k = 0; k < info.extents.size(); ++k) {
+            if (isBounded) made->addExtent(sInt(info.extents[k]));
+            else made->addExtent(expression(static_cast<CExpr &>(*bounds[k])));
+        }
+        if (init != nullptr && info.isGiven) {
+            if (info.rank == 0) made->initial() = fitted(init->isList() ? *init->items()[0].expr() : *init->expr(), info.isChar);
+            else if (isBounded) made->initial() = listFor(*init, info, true);
+            else markBeyond(declarator.offset, quoted + ": a list for an array whose size cannot be worked out here");
+        }
+        block_->push_back(tree::StmtPtr(made.release()));
     }
 }
 
-void CToS::hoistDeclarations(CStmt &node, shalimar::Block *top) {
+bool CToS::isConstantList(CInit &init) const {
+    if (!init.isList()) return isTextLiteral(init) || isConstant(*init.expr());
+    for (std::size_t i = 0; i < init.items().size(); ++i) {
+        if (!isConstantList(init.items()[i])) return false;
+    }
+    return true;
+}
+
+// The longest text anywhere in a list, or -1.
+long long CToS::longestText(CInit &init) const {
+    if (isTextLiteral(init)) return static_cast<long long>(textSize(init));
+    long long longest = -1;
+    if (!init.isList()) return longest;
+    for (std::size_t i = 0; i < init.items().size(); ++i) {
+        const long long here = longestText(init.items()[i]);
+        if (here > longest) longest = here;
+    }
+    return longest;
+}
+
+// How many a list gives an array written with '[]'.
+long long CToS::countOf(CInit &init, const std::vector<long long> &extents, bool isChar) const {
+    if (isTextLiteral(init)) return static_cast<long long>(textSize(init)) + 1;
+    if (!init.isList()) return 1;
+    std::vector<CInit> &items = init.items();
+    if (isChar && extents.size() == 1 && items.size() == 1 && isTextLiteral(items[0])) return static_cast<long long>(textSize(items[0])) + 1;
+    long long each = 1;
+    for (std::size_t i = 1; i < extents.size(); ++i) each *= extents[i];
+    long long whole = 0;
+    long long loose = 0;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (items[i].isList() || isTextLiteral(items[i]) || extents.size() == 1) ++whole;
+        else ++loose;
+    }
+    return whole + (loose + each - 1) / each;
+}
+
+void CToS::hoistDeclarations(CStmt &node, tree::Block *top) {
 
     if (CDeclStmt *decl = dynamic_cast<CDeclStmt *>(&node)) {
-        shalimar::Block *saved = block_;
+        tree::Block *saved = block_;
         block_ = top;
 
         if (decl->decl().storage() == CDeclaration::Storage::Static) {
-            std::vector<CDeclaration::Declarator> &statics =
-                decl->decl().declarators();
-            for (std::size_t i = 0; i < statics.size(); ++i) {
-                markBeyond(statics[i].offset,
-                           "'" + statics[i].name + "' declared static inside "
-                           "a function - it would keep its value between "
-                           "calls, and Shalimar has nowhere to keep it");
-            }
+            // It keeps its value from call to call, which is what a global does.
+            tree::Block holder;
+            block_ = &holder;
+            declareLocal(decl->decl(), Place::Static);
+            for (std::size_t i = 0; i < holder.size(); ++i) program_->addGlobal(std::move(holder[i]));
         } else {
-            declareLocal(decl->decl(), true);
+            declareLocal(decl->decl(), Place::Top);
         }
         block_ = saved;
         return;
     }
     if (CCompound *compound = dynamic_cast<CCompound *>(&node)) {
         std::vector<CStmtPtr> &body = compound->body();
+        ++blockDepth_;
         for (std::size_t i = 0; i < body.size(); ++i) {
             hoistDeclarations(*body[i], top);
         }
+        --blockDepth_;
         return;
     }
     if (CIf *branch = dynamic_cast<CIf *>(&node)) {
@@ -2206,19 +2546,19 @@ void CToS::hoistDeclarations(CStmt &node, shalimar::Block *top) {
         std::snprintf(temp, sizeof temp, "sw_%d", ++tempCount_);
         SwitchTemps names;
         names.selector = rename(temp);
-        top->push_back(shalimar::StmtPtr(new shalimar::Declare(
-            shalimar::Type::intType(), names.selector, nullptr,
+        top->push_back(tree::StmtPtr(new tree::Declare(
+            tree::Type::intType(), names.selector, nullptr,
             lineOf(sw->offset()))));
         if (switchFallsThrough(*sw)) {
             std::snprintf(temp, sizeof temp, "sw_%d_entry", tempCount_);
             names.entry = rename(temp);
             std::snprintf(temp, sizeof temp, "sw_%d_done", tempCount_);
             names.done = rename(temp);
-            top->push_back(shalimar::StmtPtr(new shalimar::Declare(
-                shalimar::Type::intType(), names.entry, nullptr,
+            top->push_back(tree::StmtPtr(new tree::Declare(
+                tree::Type::intType(), names.entry, nullptr,
                 lineOf(sw->offset()))));
-            top->push_back(shalimar::StmtPtr(new shalimar::Declare(
-                shalimar::Type::intType(), names.done, nullptr,
+            top->push_back(tree::StmtPtr(new tree::Declare(
+                tree::Type::intType(), names.done, nullptr,
                 lineOf(sw->offset()))));
         }
         switchTemps_[sw->offset()] = names;
@@ -2241,7 +2581,7 @@ void CToS::convertFunction(CFunctionDef &fn) {
     currentReturnsChar_ = false;
 
     const Info *registered = lookup(fn.name());
-    shalimar::Prototype proto(
+    tree::Prototype proto(
         registered != nullptr ? registered->sName
                               : (currentIsMain_ ? std::string("main")
                                                 : rename(fn.name(), false)),
@@ -2251,7 +2591,7 @@ void CToS::convertFunction(CFunctionDef &fn) {
     if (returns != nullptr && returns->kind() != CType::Kind::Void &&
         !currentIsMain_) {
         bool lossy = false;
-        const shalimar::Type *scalar = scalarS(*returns, &lossy);
+        const tree::Type *scalar = scalarS(*returns, &lossy);
         if (scalar == nullptr || lossy) {
             markBeyond(fn.offset(),
                        "the whole function '" + fn.name() + "' - it returns " +
@@ -2260,7 +2600,7 @@ void CToS::convertFunction(CFunctionDef &fn) {
             return;
         }
         proto.outputs.push_back(scalar);
-        currentReturnsChar_ = scalar->kind() == shalimar::Type::Kind::Char;
+        currentReturnsChar_ = scalar->kind() == tree::Type::Kind::Char;
     }
 
     scopes_.push_back(std::map<std::string, Info>());
@@ -2283,6 +2623,11 @@ void CToS::convertFunction(CFunctionDef &fn) {
             ++rank;
             walk = walk->base();
         }
+        // A pointer to a text is the text, as long as the function only reads and writes its chars.
+        if (isPointerToText(walk) && rank <= 1 && !currentIsMain_) {
+            ++rank;
+            walk = walk->base();
+        }
         if (walk != nullptr && walk->kind() == CType::Kind::Pointer) {
             markBeyond(fn.offset(),
                        "parameter '" + param.name + "' of '" + fn.name() +
@@ -2291,7 +2636,7 @@ void CToS::convertFunction(CFunctionDef &fn) {
             continue;
         }
         bool lossy = false;
-        const shalimar::Type *scalar =
+        const tree::Type *scalar =
             walk != nullptr ? scalarS(*walk, &lossy) : nullptr;
         if (scalar == nullptr || lossy) {
             markBeyond(fn.offset(),
@@ -2304,24 +2649,24 @@ void CToS::convertFunction(CFunctionDef &fn) {
         Info info;
         info.sName = rename(param.name);
         info.rank = rank;
-        info.isChar = scalar->kind() == shalimar::Type::Kind::Char;
+        info.isChar = scalar->kind() == tree::Type::Kind::Char;
         info.type = scalar;
         scopes_.back()[param.name] = info;
 
-        shalimar::Param sParam;
+        tree::Param sParam;
         sParam.name = info.sName;
-        const shalimar::Type *full = scalar;
-        for (int r = 0; r < rank; ++r) full = shalimar::Type::arrayOf(full);
+        const tree::Type *full = scalar;
+        for (int r = 0; r < rank; ++r) full = tree::Type::arrayOf(full);
         sParam.type = full;
         sParam.byReference = false;
         proto.inputs.push_back(sParam);
     }
 
-    shalimar::Block body;
+    tree::Block body;
     liftTemps_.clear();
     lifted_.clear();
     if (signatureOk) {
-        shalimar::Block *saved = block_;
+        tree::Block *saved = block_;
         block_ = &body;
         hoistDeclarations(fn.body(), &body);
         block_ = saved;
@@ -2329,7 +2674,7 @@ void CToS::convertFunction(CFunctionDef &fn) {
 
         for (std::size_t i = liftTemps_.size(); i > 0; --i) {
             body.insert(body.begin(),
-                        shalimar::StmtPtr(new shalimar::Declare(
+                        tree::StmtPtr(new tree::Declare(
                             liftTemps_[i - 1].second, liftTemps_[i - 1].first,
                             nullptr, lineOf(fn.offset()))));
         }
@@ -2339,11 +2684,21 @@ void CToS::convertFunction(CFunctionDef &fn) {
 
     foldOpeningAssignments(body);
 
+    // C lets a function end without its answer where the program never gets there.
+    if (signatureOk && !proto.outputs.empty() && !alwaysReturns(body)) {
+        std::unique_ptr<tree::Return> last(new tree::Return(lineOf(fn.offset())));
+        tree::ExprPtr nothing = sInt(0);
+        if (currentReturnsChar_) nothing = charWrap(std::move(nothing));
+        last->add(std::move(nothing));
+        body.push_back(tree::StmtPtr(last.release()));
+    }
+
     scopes_.pop_back();
     usedNames_ = fileScopeNames;
+    usedNames_.insert(lastingNames_.begin(), lastingNames_.end());
 
-    std::unique_ptr<shalimar::Function> made(
-        new shalimar::Function(std::move(proto), std::move(body)));
+    std::unique_ptr<tree::Function> made(
+        new tree::Function(std::move(proto), std::move(body)));
     program_->add(std::move(made));
     currentIsMain_ = false;
     currentReturnsChar_ = false;
@@ -2357,48 +2712,48 @@ void CToS::convertFunction(CFunctionDef &fn) {
 
 // Does this expression read any of `pending`? Used to refuse folding an
 // initialiser that would then run BEFORE the thing it reads was given a value.
-static bool readsAnyOf(shalimar::Expr &e, const std::set<std::string> &pending) {
+static bool readsAnyOf(tree::Expr &e, const std::set<std::string> &pending) {
     if (pending.empty()) return false;
-    if (shalimar::Var *v = dynamic_cast<shalimar::Var *>(&e))
+    if (tree::Var *v = dynamic_cast<tree::Var *>(&e))
         return pending.count(v->name()) != 0;
-    if (shalimar::Binary *b = dynamic_cast<shalimar::Binary *>(&e))
+    if (tree::Binary *b = dynamic_cast<tree::Binary *>(&e))
         return readsAnyOf(b->lhs(), pending) || readsAnyOf(b->rhs(), pending);
-    if (shalimar::Convert *c = dynamic_cast<shalimar::Convert *>(&e))
+    if (tree::Convert *c = dynamic_cast<tree::Convert *>(&e))
         return readsAnyOf(c->expr(), pending);
-    if (shalimar::Index *ix = dynamic_cast<shalimar::Index *>(&e))
+    if (tree::Index *ix = dynamic_cast<tree::Index *>(&e))
         return readsAnyOf(ix->base(), pending) || readsAnyOf(ix->index(), pending);
-    if (shalimar::Call *call = dynamic_cast<shalimar::Call *>(&e)) {
-        std::vector<shalimar::ExprPtr> &args = call->arguments();
+    if (tree::Call *call = dynamic_cast<tree::Call *>(&e)) {
+        std::vector<tree::ExprPtr> &args = call->arguments();
         for (std::size_t i = 0; i < args.size(); ++i)
             if (readsAnyOf(*args[i], pending)) return true;
         return false;
     }
-    if (shalimar::ArrayLit *lit = dynamic_cast<shalimar::ArrayLit *>(&e)) {
-        std::vector<shalimar::ExprPtr> &els = lit->elements();
+    if (tree::ArrayLit *lit = dynamic_cast<tree::ArrayLit *>(&e)) {
+        std::vector<tree::ExprPtr> &els = lit->elements();
         for (std::size_t i = 0; i < els.size(); ++i)
             if (readsAnyOf(*els[i], pending)) return true;
         return false;
     }
-    if (shalimar::Dim *d = dynamic_cast<shalimar::Dim *>(&e)) {
+    if (tree::Dim *d = dynamic_cast<tree::Dim *>(&e)) {
         bool hit = readsAnyOf(*d->base(), pending);
         if (!hit && d->axis() != nullptr) hit = readsAnyOf(*d->axis(), pending);
         return hit;
     }
     // Literals and Blank read nothing. Anything unrecognised is treated as if
     // it might read anything, which refuses the fold rather than risking it.
-    if (dynamic_cast<shalimar::IntLit *>(&e) != nullptr) return false;
-    if (dynamic_cast<shalimar::RealLit *>(&e) != nullptr) return false;
-    if (dynamic_cast<shalimar::StrLit *>(&e) != nullptr) return false;
-    if (dynamic_cast<shalimar::Blank *>(&e) != nullptr) return false;
+    if (dynamic_cast<tree::IntLit *>(&e) != nullptr) return false;
+    if (dynamic_cast<tree::RealLit *>(&e) != nullptr) return false;
+    if (dynamic_cast<tree::StrLit *>(&e) != nullptr) return false;
+    if (dynamic_cast<tree::Blank *>(&e) != nullptr) return false;
     return true;
 }
 
-void CToS::foldOpeningAssignments(shalimar::Block &body) {
+void CToS::foldOpeningAssignments(tree::Block &body) {
     // The leading declarations. hoistDeclarations put them here and the lift
     // temporaries were pushed in front of them, so the run starts at 0.
     std::size_t firstStatement = 0;
     while (firstStatement < body.size() &&
-           dynamic_cast<shalimar::Declare *>(body[firstStatement].get()) != nullptr) {
+           dynamic_cast<tree::Declare *>(body[firstStatement].get()) != nullptr) {
         ++firstStatement;
     }
 
@@ -2407,7 +2762,7 @@ void CToS::foldOpeningAssignments(shalimar::Block &body) {
     // statement that would have set it.
     std::set<std::string> pending;
     for (std::size_t i = 0; i < firstStatement; ++i) {
-        shalimar::Declare *d = static_cast<shalimar::Declare *>(body[i].get());
+        tree::Declare *d = static_cast<tree::Declare *>(body[i].get());
         if (d->initial() == nullptr) pending.insert(d->name());
     }
 
@@ -2418,20 +2773,20 @@ void CToS::foldOpeningAssignments(shalimar::Block &body) {
 
     std::size_t at = firstStatement;
     while (at < body.size()) {
-        shalimar::Assign *assign = dynamic_cast<shalimar::Assign *>(body[at].get());
+        tree::Assign *assign = dynamic_cast<tree::Assign *>(body[at].get());
         if (assign == nullptr) break;
-        shalimar::Var *target = dynamic_cast<shalimar::Var *>(assign->target().get());
+        tree::Var *target = dynamic_cast<tree::Var *>(assign->target().get());
         if (target == nullptr) break;
 
         // Which declaration does it name?
         std::size_t k = firstStatement;
         for (std::size_t i = 0; i < firstStatement; ++i) {
-            shalimar::Declare *d = static_cast<shalimar::Declare *>(body[i].get());
+            tree::Declare *d = static_cast<tree::Declare *>(body[i].get());
             if (d->name() == target->name()) { k = i; break; }
         }
         if (k == firstStatement) break;
 
-        shalimar::Declare *decl = static_cast<shalimar::Declare *>(body[k].get());
+        tree::Declare *decl = static_cast<tree::Declare *>(body[k].get());
 
         // Already initialised, an array, out of order, or reading something not
         // set yet - leave this one and everything after it alone.
@@ -2448,8 +2803,8 @@ void CToS::foldOpeningAssignments(shalimar::Block &body) {
     }
 }
 
-std::unique_ptr<shalimar::Program> CToS::convert(CProgram &program) {
-    program_.reset(new shalimar::Program());
+std::unique_ptr<tree::Program> CToS::convert(CProgram &program) {
+    program_.reset(new tree::Program());
     scopes_.clear();
     scopes_.push_back(std::map<std::string, Info>());
 
@@ -2460,12 +2815,20 @@ std::unique_ptr<shalimar::Program> CToS::convert(CProgram &program) {
     {
         BorrowScan scan;
         for (std::size_t i = 0; i < functions.size(); ++i) {
+            scan.scanMain(functions[i]->name() == "main");
             scan.run(functions[i]->body());
         }
         willBorrow_ = scan.names();
     }
 
     for (std::size_t i = 0; i < functions.size(); ++i) {
+        const CType &type = functions[i]->type();
+        Signature &signature = signatures_[functions[i]->name()];
+        signature.returnsChar = type.base() != nullptr && type.base()->kind() == CType::Kind::Char;
+        for (std::size_t k = 0; k < type.params().size(); ++k) {
+            const CType *each = type.params()[k].type.get();
+            signature.takesChar.push_back(each != nullptr && each->kind() == CType::Kind::Char);
+        }
         knownFunctions_.insert(functions[i]->name());
         Info info;
         info.sName = functions[i]->name() == "main"
@@ -2494,7 +2857,7 @@ void CToS::convertTopDeclaration(CDeclaration &decl) {
         markBeyond(declOffset(decl), "a typedef - no typedef support");
         return;
     }
-    if (decl.bareType() != nullptr) {
+    if (decl.bareType() != nullptr && decl.bareType()->kind() != CType::Kind::Enum) {
         markBeyond(declOffset(decl),
                    decl.bareType()->describe() + " - " + noSupportFor(decl.bareType()));
         return;
@@ -2515,10 +2878,10 @@ void CToS::convertTopDeclaration(CDeclaration &decl) {
     }
     if (anyPrototypes) return;
 
-    shalimar::Block holder;
-    shalimar::Block *saved = block_;
+    tree::Block holder;
+    tree::Block *saved = block_;
     block_ = &holder;
-    declareLocal(decl, false);
+    declareLocal(decl, Place::File);
     block_ = saved;
     for (std::size_t i = 0; i < holder.size(); ++i) {
 

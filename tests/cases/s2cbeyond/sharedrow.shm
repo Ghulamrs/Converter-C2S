@@ -1,0 +1,13 @@
+// A row of numbers assigned to a row is that row, under a second name. A row of C is a place, and takes a copy:
+// the same wherever nothing writes into either afterwards, and told apart here, where something does.
+fun <> = main() {
+  int m[2][3] : {{1, 2, 3}, {4, 5, 6}}
+  int kept[3] : {7, 8, 9}
+  m[0] : m[1]
+  m[1][0] : 99
+  ? m
+  m[1] : kept
+  for i < 3 {
+    ? kept[i]
+  }
+}

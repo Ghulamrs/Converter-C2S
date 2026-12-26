@@ -1,0 +1,31 @@
+uses frexp, modf, remquo, ldexp, lround, lrint, labs, isdigit, isblank, strcspn, strspn, strncmp, getenv, strerror
+uses fma, copysign, hypot, max, min, abs, round, trunc, srand, scalbln, nan, exp, pow, puts, putchar, tolower, difftime
+fun <> = main() {
+  <m, k> : frexp(12.)
+  ? m k frexp(3.)
+  <f, w> : modf(-3.25)
+  ? f w
+  int f2 : 0
+  <f2, w> : modf(7.75)
+  ? f2 w
+  <q, b> : remquo(10., 3.)
+  ? q b
+  ? ldexp(1., 4) lround(-2.5) lrint(2.5) labs(-3)
+  ? (isdigit(int('4')) != 0) (isblank(int('x')) != 0) strcspn("hello", "l") strspn("aab", "a") strncmp("abc", "abd", 2)
+  char home[8]
+  getenv("NO_SUCH_VARIABLE_HERE", home)
+  ? "[" + home + "]"
+  char why[60]
+  strerror(2, why)
+  ? why
+  ? fma(2., 3., 4.) copysign(1., -2.) hypot(3., 4.) max(1, 2) max(1, 2.5) min(-1, 1) abs(-2) abs(-2.5)
+  ? round(0.5) trunc(-1.5) scalbln(1., 3) exp(0.) pow(2., 0.5) c.sqrt(9.) c.strlen("q")
+  srand(3)
+  puts("put")
+  putchar(65)
+  putchar(tolower(66))
+  ?
+  ? difftime(5, 2) nan("") 1e15 1e16 123456789012345678. -1e300 0.1 1e-5
+  real tiny : 1e-300
+  ? tiny tiny * tiny
+}

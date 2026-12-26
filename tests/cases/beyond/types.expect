@@ -1,7 +1,6 @@
 a typedef - no typedef support
 struct point - no struct support
 union value - no union support
-enum colour - no enum support
 'u' - no support for unsigned int
 's' - no support for short int
 'l' - no support for long int

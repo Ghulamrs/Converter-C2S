@@ -4,15 +4,11 @@ Guidance for Claude working in this repository.
 
 ## What this is
 
-A two-way source converter between C89 and Shalimar. `../Compiler-C` defines
-what C89 means here and `../Compiler-S` defines what Shalimar means here.
-Where this converter and one of those compilers disagree, **the compiler
-wins** — it is the thing that will actually be handed the output.
-
-`../Shalimar/SHALIMAR_LANGUAGE.md` is the language's specification and
-`../Compiler-S/docs/CONFORMANCE.md` records where `shc` and the app's
-interpreter differ. When emitting Shalimar, target **`shc`**: the output has to
-compile, and `shc` is what compiles it.
+A two-way source converter between C89 and Shalimar. `c90` defines what C89 means
+here and the Shalimar compiler (NewShalimar 2.0; `Compiler-Sn` in GRIDE1) what
+Shalimar means. Where this converter and one of them disagree, **the compiler
+wins** - it is what will be handed the output. GRIDE1's
+`toolchain/Compilers/Converter-C2S` is the master of `src/`.
 
 ## The language this is written in
 
@@ -27,19 +23,11 @@ Two traps inherited from those repositories, both real:
   converter emits. Write it `"?\?"` in every C++ string literal, or
   `-pedantic` turns `"??"` into something else.
 
-## The rule about the neighbours
+## The two front ends
 
-**Neither `../Compiler-C` nor `../Compiler-S` is modified, and neither is
-linked.** Their sources are not compiled into this tree. Both grammars are
-transcribed here instead, and the suite keeps the transcription honest by
-running the real compilers over every input and every output.
-
-That decision has a cost worth naming: two C89 grammars now exist in this
-workspace and grammars drift. The mitigation is the suite, not care. If a case
-is added that this converter accepts and `cc1` refuses — or the reverse — that
-is a bug here, not a curiosity.
-
-Two consequences of not linking, both deliberate:
+The C one is this repository's own transcription, and the suite keeps it honest by
+running the real compiler over every input and output. The Shalimar one is the
+compiler's own, copied into `src/s/vendor` by `make vendor`: do not edit it there.
 
 - `Compiler-C`'s `Source::fail` reaches `std::exit`, and it has no warnings
   and no diagnostic collection. Nothing of that shape is inherited: every
@@ -57,11 +45,18 @@ Two consequences of not linking, both deliberate:
 ```
 a.c   -> c/CPreScan -> c/CLexer -> c/CMacro -> c/CParser -> CAst
                                                  |
-                                    convert/CToS -> SAst -> s/SPrinter -> a.shm
+                                    convert/CToS -> s/Tree -> s/SPrinter -> a.shm
 
-b.shm -> s/SFrontEnd -> SAst -> convert/SToC -> CAst -> c/CPrinter -> b.c
-         (s/vendor: Lexer, Parser, Check)
+b.shm -> s/SFrontEnd -> the compiler's checked tree -> convert/Facts -> convert/SToC -> b.c
+         (s/vendor: Lexer, Parser, Sema)                 convert/Helpers
 ```
+
+The two directions use two trees of Shalimar. `s/Tree` is what `CToS` builds and
+`SPrinter` prints; what `SToC` and `SCanon` read is the compiler's, checked, so types,
+sizes and which library function a name is are never worked out twice. `Facts` answers
+what a value can be seen to do before `SToC` writes a line: which arrays are written
+to, which rows are shared, how much room a text needs. `Helpers` holds the C functions
+a converted program may need, each written only when used.
 
 `c/CMacro` is the one pass that is not on the way to a tree: it substitutes
 the `#define`s that name a value, on the **token stream** rather than on the
@@ -72,9 +67,8 @@ carries the offset of the place the macro was *written*. A `#define` that a
 conditional tests is not substituted at all; `CPreScan` sends that one back
 to the author, because it decides which program this is.
 
-**There is no third IR.** `CAst` and `SAst` are the two, and there is no pass
-between them either: `CToS` and `SToC` each walk their input tree once and
-build the other, lowering as they go. `lowerSwitch`, `lowerCountingFor`,
+**There is no third IR.** `CToS` walks its input once and builds the other tree,
+lowering as it goes. `lowerSwitch`, `lowerCountingFor`,
 `lowerPrintf`, `hoistDeclarations` and `rename` are members of `CToS`, and a
 `do-while` is peeled straight into Shalimar blocks — none of them is a
 `CAst -> CAst` rewrite, and there is no intermediate C form to print.
@@ -89,12 +83,8 @@ description of this tree.
 
 ## Two Shalimar layout rules the printer must not break
 
-Both are enforced by `shc`'s parser, and both fail silently if a printer
-reflows lines:
-
-1. `?` and `??` must be the **first token on their line**, and their item list
-   runs to the end of that line. Every print statement gets a line to itself.
-2. A `return`'s expression must be on the **`return`'s own line**.
+`?` must be the **first token on its line**, and its items run to the end of that
+line. A `return`'s expression must be on the **`return`'s own line**.
 
 ## Diagnostics
 
@@ -117,7 +107,7 @@ present proves nothing — `make test` says which oracles it found.
 comment group in `src/` runs longer than three lines, and a group standing in
 front of a *single* line of code runs one line only. The oracle is
 `../C++Optimize/tools/comment-lines src`, with `--count` for a gate; it reads
-`src/s/vendor` too, and that directory is Compiler-S's to cap - see below.
+`src/s/vendor` too, which is the compiler's and not capped here.
 
 **The sweep, 2026-09-26: 43 groups in this tree's own sources, to 0.** Whole
 sentences were kept front to back and never cut inside; a sentence that would
@@ -128,13 +118,6 @@ history holds every long form. The honest residue: 81 comment lines in the
 twelve edited files now run past 100 columns where none did before, which the
 policy permits - it counts lines - and which is the price of not cutting inside
 a sentence.
-
-**`src/s/vendor` is not this repository's to edit.** It is a byte-for-byte
-copy of `../Compiler-S/src`, mode 444 on purpose, and `make test`'s
-`vendor-check` fails on any difference; a cap applied to the copy would be
-either refused by that check or undone by the next `make vendor`. Its 19
-groups over the cap are Compiler-S's, and `make vendor` brings them here once
-that tree has been capped.
 
 ### What the long comments said
 

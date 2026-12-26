@@ -1,0 +1,5 @@
+fun <int> = f(n: int) { return n ^ 31 }
+fun <> = main() {
+  ? f(1) 2 ^ 30
+  ? f(2)
+}

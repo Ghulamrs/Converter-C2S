@@ -20,13 +20,27 @@
 		1AA2FF63D2DB1B7C3A5F8DAC /* src/c/CPrinter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E88B24A03EAA9FC5034595C /* src/c/CPrinter.cpp */; };
 		D6FB0021653E74E62BFC4F23 /* src/s/SFrontEnd.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2B52579137B771F141FE9FDE /* src/s/SFrontEnd.cpp */; };
 		9C97B6BF7D01ED372BA56D73 /* src/s/SPrinter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CB7D965EDE0AAE98A05ED316 /* src/s/SPrinter.cpp */; };
+		8AD873BBFAA744D3B2492863 /* src/convert/Facts.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9D1AD72F9DF97FB57898437D /* src/convert/Facts.cpp */; };
+		0CC5FC191FB1BE93DAF44191 /* src/convert/Helpers.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BC9C7BFCC45B11E28DAABEE6 /* src/convert/Helpers.cpp */; };
+		9BE5CDA0DA94AED5EA14B1CD /* src/s/SCanon.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C69EF50B5ACED290DDE9B935 /* src/s/SCanon.cpp */; };
+		14BD7DB698F19245D4C74ABC /* src/s/Tree.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8C2C1CC74B4823C518C5FEB1 /* src/s/Tree.cpp */; };
+		B92D7D9C61C13CD445A48D2A /* src/s/vendor/Declarations.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D405DD4CA631387EC10A9B1 /* src/s/vendor/Declarations.cpp */; };
+		14CEE42B8A3D1858549DF22E /* src/s/vendor/Include.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A3656F3F57F303B523822D8E /* src/s/vendor/Include.cpp */; };
+		6B2B81987E168E726B2D2C5D /* src/s/vendor/Libraries.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F00283DC9F89035F020C7DDC /* src/s/vendor/Libraries.cpp */; };
+		C0ED5F049910718ED2338BB4 /* src/s/vendor/Library.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8763BBAB25D4BC311E795BA6 /* src/s/vendor/Library.cpp */; };
+		2432C0B060E9AD0CCB05F82F /* src/s/vendor/Prelude.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8902044D178152DA0BE02413 /* src/s/vendor/Prelude.cpp */; };
+		65DE4FBA42487922975380BB /* src/s/vendor/Sema.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DBB6054ECDA73FFC6F2B00B9 /* src/s/vendor/Sema.cpp */; };
+		C3157A6DBD04B3D0D203358C /* src/s/vendor/SemaExpr.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 04D8F92D8382C9ED8B4E26B7 /* src/s/vendor/SemaExpr.cpp */; };
+		422EA443B144A383D9F2DAB9 /* src/s/vendor/SemaStmt.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9C27BD35E6E2F59C8D406C21 /* src/s/vendor/SemaStmt.cpp */; };
+		CDF15F065C794F8D255AA557 /* src/s/vendor/Source.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8924D1AEFECD9312C642016A /* src/s/vendor/Source.cpp */; };
+		595B2A3417146DA8D7628C58 /* src/s/vendor/Target.cpp in Sources */ = {isa = PBXBuildFile; fileRef = ED5BD82B233C2740A4A4B9DC /* src/s/vendor/Target.cpp */; };
+		3BE14AF8B366541BA31565E5 /* src/s/vendor/Text.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 79B460FF82246FCB6507E068 /* src/s/vendor/Text.cpp */; };
+		6A4471B3F37493436AF935F9 /* src/s/vendor/Tools.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 51ADE4A0C20DBD0C63BD17F7 /* src/s/vendor/Tools.cpp */; };
+		F6319BFD64BED7EFA04D003E /* src/s/vendor/Types.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 975E2D3763B34E6F2CAAB4ED /* src/s/vendor/Types.cpp */; };
 		784DD6F3F4F57ECAABB4DDC8 /* src/s/vendor/Ast.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2A3F9069B314D61CBB84841B /* src/s/vendor/Ast.cpp */; };
-		3E07E11163D9C4897EE3A2C7 /* src/s/vendor/Builtin.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 40557672C75E2DEAB69B0B29 /* src/s/vendor/Builtin.cpp */; };
-		5F4778193787593A50E5C969 /* src/s/vendor/Check.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4E9A54EDA2C6CBC16E0731A6 /* src/s/vendor/Check.cpp */; };
 		29AE99FBF713295FBC3CF694 /* src/s/vendor/Diag.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8E4487EADCF4BBA8E5961D86 /* src/s/vendor/Diag.cpp */; };
 		6F3409B9FEE42BF4FB16F187 /* src/s/vendor/Lexer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B87DCDC24E429FB7263894D7 /* src/s/vendor/Lexer.cpp */; };
 		CE97F19C0287EA41B2399D2B /* src/s/vendor/Parser.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D8B9059E7D17546BA66E3BCB /* src/s/vendor/Parser.cpp */; };
-		850A934D4FB0E920141954ED /* src/s/vendor/Type.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 728E8C427EE6F03B3766AB71 /* src/s/vendor/Type.cpp */; };
 		9C882AA83BE1D85D0501608E /* src/convert/CToS.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DD30562CECE36A16BE620202 /* src/convert/CToS.cpp */; };
 		3FDBEB9FC58EE679432F3F3B /* src/convert/SToC.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 05F177BA25C8901167A1EE4A /* src/convert/SToC.cpp */; };
 /* End PBXBuildFile section */
@@ -45,13 +59,27 @@
 		9E88B24A03EAA9FC5034595C /* src/c/CPrinter.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/c/CPrinter.cpp; sourceTree = "<group>"; };
 		2B52579137B771F141FE9FDE /* src/s/SFrontEnd.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/SFrontEnd.cpp; sourceTree = "<group>"; };
 		CB7D965EDE0AAE98A05ED316 /* src/s/SPrinter.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/SPrinter.cpp; sourceTree = "<group>"; };
+		9D1AD72F9DF97FB57898437D /* src/convert/Facts.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/convert/Facts.cpp; sourceTree = "<group>"; };
+		BC9C7BFCC45B11E28DAABEE6 /* src/convert/Helpers.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/convert/Helpers.cpp; sourceTree = "<group>"; };
+		C69EF50B5ACED290DDE9B935 /* src/s/SCanon.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/SCanon.cpp; sourceTree = "<group>"; };
+		8C2C1CC74B4823C518C5FEB1 /* src/s/Tree.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/Tree.cpp; sourceTree = "<group>"; };
+		5D405DD4CA631387EC10A9B1 /* src/s/vendor/Declarations.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Declarations.cpp; sourceTree = "<group>"; };
+		A3656F3F57F303B523822D8E /* src/s/vendor/Include.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Include.cpp; sourceTree = "<group>"; };
+		F00283DC9F89035F020C7DDC /* src/s/vendor/Libraries.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Libraries.cpp; sourceTree = "<group>"; };
+		8763BBAB25D4BC311E795BA6 /* src/s/vendor/Library.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Library.cpp; sourceTree = "<group>"; };
+		8902044D178152DA0BE02413 /* src/s/vendor/Prelude.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Prelude.cpp; sourceTree = "<group>"; };
+		DBB6054ECDA73FFC6F2B00B9 /* src/s/vendor/Sema.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Sema.cpp; sourceTree = "<group>"; };
+		04D8F92D8382C9ED8B4E26B7 /* src/s/vendor/SemaExpr.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/SemaExpr.cpp; sourceTree = "<group>"; };
+		9C27BD35E6E2F59C8D406C21 /* src/s/vendor/SemaStmt.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/SemaStmt.cpp; sourceTree = "<group>"; };
+		8924D1AEFECD9312C642016A /* src/s/vendor/Source.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Source.cpp; sourceTree = "<group>"; };
+		ED5BD82B233C2740A4A4B9DC /* src/s/vendor/Target.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Target.cpp; sourceTree = "<group>"; };
+		79B460FF82246FCB6507E068 /* src/s/vendor/Text.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Text.cpp; sourceTree = "<group>"; };
+		51ADE4A0C20DBD0C63BD17F7 /* src/s/vendor/Tools.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Tools.cpp; sourceTree = "<group>"; };
+		975E2D3763B34E6F2CAAB4ED /* src/s/vendor/Types.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Types.cpp; sourceTree = "<group>"; };
 		2A3F9069B314D61CBB84841B /* src/s/vendor/Ast.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Ast.cpp; sourceTree = "<group>"; };
-		40557672C75E2DEAB69B0B29 /* src/s/vendor/Builtin.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Builtin.cpp; sourceTree = "<group>"; };
-		4E9A54EDA2C6CBC16E0731A6 /* src/s/vendor/Check.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Check.cpp; sourceTree = "<group>"; };
 		8E4487EADCF4BBA8E5961D86 /* src/s/vendor/Diag.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Diag.cpp; sourceTree = "<group>"; };
 		B87DCDC24E429FB7263894D7 /* src/s/vendor/Lexer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Lexer.cpp; sourceTree = "<group>"; };
 		D8B9059E7D17546BA66E3BCB /* src/s/vendor/Parser.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Parser.cpp; sourceTree = "<group>"; };
-		728E8C427EE6F03B3766AB71 /* src/s/vendor/Type.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/s/vendor/Type.cpp; sourceTree = "<group>"; };
 		DD30562CECE36A16BE620202 /* src/convert/CToS.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/convert/CToS.cpp; sourceTree = "<group>"; };
 		05F177BA25C8901167A1EE4A /* src/convert/SToC.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/convert/SToC.cpp; sourceTree = "<group>"; };
 		11933862E6C61FF78B1B2044 /* src/Converter.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Converter.h; sourceTree = "<group>"; };
@@ -116,13 +144,27 @@
 				9E88B24A03EAA9FC5034595C /* src/c/CPrinter.cpp */,
 				2B52579137B771F141FE9FDE /* src/s/SFrontEnd.cpp */,
 				CB7D965EDE0AAE98A05ED316 /* src/s/SPrinter.cpp */,
+				9D1AD72F9DF97FB57898437D /* src/convert/Facts.cpp */,
+				BC9C7BFCC45B11E28DAABEE6 /* src/convert/Helpers.cpp */,
+				C69EF50B5ACED290DDE9B935 /* src/s/SCanon.cpp */,
+				8C2C1CC74B4823C518C5FEB1 /* src/s/Tree.cpp */,
+				5D405DD4CA631387EC10A9B1 /* src/s/vendor/Declarations.cpp */,
+				A3656F3F57F303B523822D8E /* src/s/vendor/Include.cpp */,
+				F00283DC9F89035F020C7DDC /* src/s/vendor/Libraries.cpp */,
+				8763BBAB25D4BC311E795BA6 /* src/s/vendor/Library.cpp */,
+				8902044D178152DA0BE02413 /* src/s/vendor/Prelude.cpp */,
+				DBB6054ECDA73FFC6F2B00B9 /* src/s/vendor/Sema.cpp */,
+				04D8F92D8382C9ED8B4E26B7 /* src/s/vendor/SemaExpr.cpp */,
+				9C27BD35E6E2F59C8D406C21 /* src/s/vendor/SemaStmt.cpp */,
+				8924D1AEFECD9312C642016A /* src/s/vendor/Source.cpp */,
+				ED5BD82B233C2740A4A4B9DC /* src/s/vendor/Target.cpp */,
+				79B460FF82246FCB6507E068 /* src/s/vendor/Text.cpp */,
+				51ADE4A0C20DBD0C63BD17F7 /* src/s/vendor/Tools.cpp */,
+				975E2D3763B34E6F2CAAB4ED /* src/s/vendor/Types.cpp */,
 				2A3F9069B314D61CBB84841B /* src/s/vendor/Ast.cpp */,
-				40557672C75E2DEAB69B0B29 /* src/s/vendor/Builtin.cpp */,
-				4E9A54EDA2C6CBC16E0731A6 /* src/s/vendor/Check.cpp */,
 				8E4487EADCF4BBA8E5961D86 /* src/s/vendor/Diag.cpp */,
 				B87DCDC24E429FB7263894D7 /* src/s/vendor/Lexer.cpp */,
 				D8B9059E7D17546BA66E3BCB /* src/s/vendor/Parser.cpp */,
-				728E8C427EE6F03B3766AB71 /* src/s/vendor/Type.cpp */,
 				DD30562CECE36A16BE620202 /* src/convert/CToS.cpp */,
 				05F177BA25C8901167A1EE4A /* src/convert/SToC.cpp */,
 				11933862E6C61FF78B1B2044 /* src/Converter.h */,
@@ -243,13 +285,27 @@
 				1AA2FF63D2DB1B7C3A5F8DAC /* src/c/CPrinter.cpp in Sources */,
 				D6FB0021653E74E62BFC4F23 /* src/s/SFrontEnd.cpp in Sources */,
 				9C97B6BF7D01ED372BA56D73 /* src/s/SPrinter.cpp in Sources */,
+				8AD873BBFAA744D3B2492863 /* src/convert/Facts.cpp in Sources */,
+				0CC5FC191FB1BE93DAF44191 /* src/convert/Helpers.cpp in Sources */,
+				9BE5CDA0DA94AED5EA14B1CD /* src/s/SCanon.cpp in Sources */,
+				14BD7DB698F19245D4C74ABC /* src/s/Tree.cpp in Sources */,
+				B92D7D9C61C13CD445A48D2A /* src/s/vendor/Declarations.cpp in Sources */,
+				14CEE42B8A3D1858549DF22E /* src/s/vendor/Include.cpp in Sources */,
+				6B2B81987E168E726B2D2C5D /* src/s/vendor/Libraries.cpp in Sources */,
+				C0ED5F049910718ED2338BB4 /* src/s/vendor/Library.cpp in Sources */,
+				2432C0B060E9AD0CCB05F82F /* src/s/vendor/Prelude.cpp in Sources */,
+				65DE4FBA42487922975380BB /* src/s/vendor/Sema.cpp in Sources */,
+				C3157A6DBD04B3D0D203358C /* src/s/vendor/SemaExpr.cpp in Sources */,
+				422EA443B144A383D9F2DAB9 /* src/s/vendor/SemaStmt.cpp in Sources */,
+				CDF15F065C794F8D255AA557 /* src/s/vendor/Source.cpp in Sources */,
+				595B2A3417146DA8D7628C58 /* src/s/vendor/Target.cpp in Sources */,
+				3BE14AF8B366541BA31565E5 /* src/s/vendor/Text.cpp in Sources */,
+				6A4471B3F37493436AF935F9 /* src/s/vendor/Tools.cpp in Sources */,
+				F6319BFD64BED7EFA04D003E /* src/s/vendor/Types.cpp in Sources */,
 				784DD6F3F4F57ECAABB4DDC8 /* src/s/vendor/Ast.cpp in Sources */,
-				3E07E11163D9C4897EE3A2C7 /* src/s/vendor/Builtin.cpp in Sources */,
-				5F4778193787593A50E5C969 /* src/s/vendor/Check.cpp in Sources */,
 				29AE99FBF713295FBC3CF694 /* src/s/vendor/Diag.cpp in Sources */,
 				6F3409B9FEE42BF4FB16F187 /* src/s/vendor/Lexer.cpp in Sources */,
 				CE97F19C0287EA41B2399D2B /* src/s/vendor/Parser.cpp in Sources */,
-				850A934D4FB0E920141954ED /* src/s/vendor/Type.cpp in Sources */,
 				9C882AA83BE1D85D0501608E /* src/convert/CToS.cpp in Sources */,
 				3FDBEB9FC58EE679432F3F3B /* src/convert/SToC.cpp in Sources */,
 			);
